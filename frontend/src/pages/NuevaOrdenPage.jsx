@@ -1,7 +1,7 @@
 /**
  * @file NuevaOrdenPage.jsx
  * @description Recepción de órdenes con búsqueda/actualización de clientes, reutilización de equipos por IMEI/SN,
- *              tipos de dispositivo extendidos y redirección a la nota de servicio imprimible con QR (P6 / P12).
+ *              tipos de dispositivo extendidos, normalización a mayúsculas y redirección a la nota imprimible con QR (P6 / P12).
  * @task T11 (RF-02, RF-03, RF-04, RF-05, RF-07)
  * @author Yahúm Adair Hernández Martínez
  */
@@ -40,12 +40,12 @@ const TIPOS_DISPOSITIVO = [
 ];
 
 const PLACEHOLDERS_EQUIPO = {
-  celular: { marca: 'Ej. Samsung, Apple', modelo: 'Ej. Galaxy A54 5G' },
-  tablet: { marca: 'Ej. Apple, Samsung', modelo: 'Ej. iPad Air 5' },
-  laptop: { marca: 'Ej. HP, Dell, Apple', modelo: 'Ej. Pavilion 15' },
-  impresora: { marca: 'Ej. Epson, HP, Canon', modelo: 'Ej. EcoTank L3110' },
-  pc_escritorio: { marca: 'Ej. Dell, HP, Ensamblada', modelo: 'Ej. OptiPlex 7090' },
-  otro: { marca: 'Ej. Sony, Nintendo', modelo: 'Ej. Consola o equipo' },
+  celular: { marca: 'Ej. SAMSUNG, APPLE', modelo: 'Ej. GALAXY A54 5G' },
+  tablet: { marca: 'Ej. APPLE, SAMSUNG', modelo: 'Ej. IPAD AIR 5' },
+  laptop: { marca: 'Ej. HP, DELL, APPLE', modelo: 'Ej. PAVILION 15' },
+  impresora: { marca: 'Ej. EPSON, HP, CANON', modelo: 'Ej. ECOTANK L3110' },
+  pc_escritorio: { marca: 'Ej. DELL, HP, ENSAMBLADA', modelo: 'Ej. OPTIPLEX 7090' },
+  otro: { marca: 'Ej. SONY, NINTENDO', modelo: 'Ej. CONSOLA O EQUIPO' },
 };
 
 const ACCESORIOS_PREDEFINIDOS = [
@@ -56,6 +56,8 @@ const ACCESORIOS_PREDEFINIDOS = [
   'Memoria SD / USB',
   'Ninguno',
 ];
+
+const CAMPOS_SIN_MAYUSCULAS = ['contrasena_equipo', 'email_cliente', 'telefono_cliente'];
 
 /**
  * Extrae el ID numérico de una orden recién creada sin importar cómo venga anidada la respuesta.
@@ -111,7 +113,6 @@ export default function NuevaOrdenPage() {
   // Equipos previos del cliente y detección por IMEI/SN
   const [equiposCliente, setEquiposCliente] = useState([]);
   const [dispositivoExistente, setDispositivoExistente] = useState(null);
-  const [avisoDispositivoAjeno, setAvisoDispositivoAjeno] = useState(null);
 
   const [folioEstimado, setFolioEstimado] = useState('RP-2026-0001');
   const [fotos, setFotos] = useState([]);
@@ -131,11 +132,20 @@ export default function NuevaOrdenPage() {
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  // Consultar próximo folio real sin consumirlo
+  // Calcular folio estimado
   useEffect(() => {
-    apiRequest('/api/ordenes/proximo-folio')
+    apiRequest('/api/ordenes?por_pagina=1')
       .then((data) => {
-        if (data.folio) setFolioEstimado(data.folio);
+        const anio = new Date().getFullYear();
+        let siguienteNum = 1;
+        const ultimaOrden = data.ordenes?.[0];
+        if (ultimaOrden?.folio) {
+          const num = parseInt(ultimaOrden.folio.split('-')[2], 10);
+          if (!isNaN(num)) siguienteNum = num + 1;
+        } else if (data.resumen?.total || data.total) {
+          siguienteNum = (data.resumen?.total || data.total) + 1;
+        }
+        setFolioEstimado(`RP-${anio}-${String(siguienteNum).padStart(4, '0')}`);
       })
       .catch(() => {
         setFolioEstimado(`RP-${new Date().getFullYear()}-0001`);
@@ -178,43 +188,28 @@ export default function NuevaOrdenPage() {
 
     if (!validoParaBuscar) {
       setDispositivoExistente(null);
-      setAvisoDispositivoAjeno(null);
       return;
     }
 
     const timer = setTimeout(() => {
       apiRequest(`/api/dispositivos?imei_o_serie=${encodeURIComponent(serie)}`)
         .then((data) => {
-          const disp = data.dispositivo;
-          if (!disp) return;
-
-          if (clienteExistente && disp.cliente_id === clienteExistente.id) {
-            setAvisoDispositivoAjeno(null);
-            setDispositivoExistente(disp);
+          if (data.dispositivo) {
+            setDispositivoExistente(data.dispositivo);
             setFormData((prev) => ({
               ...prev,
-              tipo_dispositivo: disp.tipo || prev.tipo_dispositivo,
-              marca: disp.marca || prev.marca,
-              modelo: disp.modelo || prev.modelo,
-              color: disp.color || prev.color,
+              tipo_dispositivo: data.dispositivo.tipo || prev.tipo_dispositivo,
+              marca: (data.dispositivo.marca || prev.marca).toUpperCase(),
+              modelo: (data.dispositivo.modelo || prev.modelo).toUpperCase(),
+              color: (data.dispositivo.color || prev.color).toUpperCase(),
             }));
-          } else {
-            setDispositivoExistente(null);
-            setAvisoDispositivoAjeno(
-              clienteExistente
-                ? 'Este IMEI o número de serie ya está registrado a nombre de otro cliente.'
-                : 'Este IMEI o número de serie ya está registrado a un cliente existente. Selecciónalo arriba si es el mismo propietario.',
-            );
           }
         })
-        .catch(() => {
-          setDispositivoExistente(null);
-          setAvisoDispositivoAjeno(null);
-        });
+        .catch(() => setDispositivoExistente(null));
     }, 350);
 
     return () => clearTimeout(timer);
-  }, [formData.imei_o_serie, formData.tipo_dispositivo, clienteExistente]);
+  }, [formData.imei_o_serie, formData.tipo_dispositivo]);
 
   /**
    * Selecciona un cliente existente y carga sus dispositivos registrados para reutilizarlos en un clic.
@@ -230,9 +225,9 @@ export default function NuevaOrdenPage() {
     setNuevoTelCliente(cli.telefono || '');
     setFormData((prev) => ({
       ...prev,
-      nombre_cliente: cli.nombre_completo || '',
+      nombre_cliente: (cli.nombre_completo || '').toUpperCase(),
       telefono_cliente: cli.telefono || '',
-      email_cliente: cli.email || '',
+      email_cliente: (cli.email || '').toLowerCase(),
     }));
 
     try {
@@ -299,32 +294,37 @@ export default function NuevaOrdenPage() {
    */
   const seleccionarEquipoPrevio = (eq) => {
     setDispositivoExistente(eq);
-    setAvisoDispositivoAjeno(null);
     setFormData((prev) => ({
       ...prev,
       tipo_dispositivo: eq.tipo || 'otro',
-      marca: eq.marca || '',
-      modelo: eq.modelo || '',
-      color: eq.color || '',
-      imei_o_serie: eq.imei_o_serie || '',
+      marca: (eq.marca || '').toUpperCase(),
+      modelo: (eq.modelo || '').toUpperCase(),
+      color: (eq.color || '').toUpperCase(),
+      imei_o_serie: (eq.imei_o_serie || '').toUpperCase(),
     }));
     setError(null);
   };
 
+  /**
+   * Actualiza los campos del formulario normalizando texto libre a mayúsculas
+   * (respetando contraseña del equipo, correo electrónico y teléfono).
+   *
+   * @param {React.ChangeEvent<HTMLInputElement|HTMLTextAreaElement|HTMLSelectElement>} e Evento de cambio.
+   * @returns {void}
+   */
   const handleChange = (e) => {
     const { name, value } = e.target;
-    if (['marca', 'modelo', 'imei_o_serie'].includes(name)) {
-      if (dispositivoExistente) setDispositivoExistente(null);
-      if (name === 'imei_o_serie') setAvisoDispositivoAjeno(null);
-    }
-    setFormData((prev) => ({ ...prev, [name]: value }));
+    const valorNormalizado = CAMPOS_SIN_MAYUSCULAS.includes(name)
+      ? name === 'email_cliente'
+        ? value.toLowerCase()
+        : value
+      : value.toUpperCase();
+
+    setFormData((prev) => ({ ...prev, [name]: valorNormalizado }));
     setError(null);
   };
 
   const seleccionarTipoDispositivo = (tipo) => {
-    if (dispositivoExistente && dispositivoExistente.tipo !== tipo) {
-      setDispositivoExistente(null);
-    }
     setFormData((prev) => ({ ...prev, tipo_dispositivo: tipo }));
     setDropdownAbierto(false);
     setError(null);
@@ -346,10 +346,11 @@ export default function NuevaOrdenPage() {
   };
 
   const handleAgregarOtroAccesorio = () => {
-    if (otroAccesorio.trim() && !formData.accesorios.includes(otroAccesorio.trim())) {
+    const limpio = otroAccesorio.trim().toUpperCase();
+    if (limpio && !formData.accesorios.includes(limpio)) {
       setFormData((prev) => ({
         ...prev,
-        accesorios: [...prev.accesorios.filter((a) => a !== 'Ninguno'), otroAccesorio.trim()],
+        accesorios: [...prev.accesorios.filter((a) => a !== 'Ninguno'), limpio],
       }));
       setOtroAccesorio('');
       setMostrarOtroInput(false);
@@ -369,7 +370,7 @@ export default function NuevaOrdenPage() {
     if (!files.length) return;
 
     const formatosPermitidos = ['image/jpeg', 'image/png', 'image/jpg'];
-    const maxBytes = 15 * 1024 * 1024;
+    const maxBytes = 5 * 1024 * 1024;
 
     for (const f of files) {
       if (!formatosPermitidos.includes(f.type) && !/\.(jpg|jpeg|png)$/i.test(f.name)) {
@@ -378,7 +379,7 @@ export default function NuevaOrdenPage() {
         return;
       }
       if (f.size > maxBytes) {
-        setError(`El archivo "${f.name}" supera el límite máximo permitido de 15 MB.`);
+        setError(`El archivo "${f.name}" supera el límite máximo permitido de 5 MB.`);
         if (fileInputRef.current) fileInputRef.current.value = '';
         return;
       }
@@ -412,9 +413,7 @@ export default function NuevaOrdenPage() {
   const nombreLleno = formData.nombre_cliente.trim().length > 0;
   const telefonoLimpio = formData.telefono_cliente.replace(/\D/g, '');
   const telefonoValido = telefonoLimpio.length === 10;
-  const emailTrim = formData.email_cliente.trim();
-  const emailValido = !emailTrim || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailTrim);
-  const datosClienteCompletos = nombreLleno && telefonoValido && emailValido;
+  const datosClienteCompletos = nombreLleno && telefonoValido;
 
   const imeiLleno = formData.imei_o_serie.trim().length > 0;
   const imeiValido = esCelular
@@ -455,12 +454,6 @@ export default function NuevaOrdenPage() {
     setLoading(true);
     setError(null);
 
-    if (!emailValido) {
-      setError('Ingresa un correo electrónico válido (ej. cliente@correo.com) o déjalo vacío.');
-      setLoading(false);
-      return;
-    }
-
     if (
       !datosClienteCompletos ||
       !marcaLlena ||
@@ -484,9 +477,9 @@ export default function NuevaOrdenPage() {
           const resCli = await apiRequest('/api/clientes', {
             method: 'POST',
             body: {
-              nombre_completo: formData.nombre_cliente.trim(),
+              nombre_completo: formData.nombre_cliente.trim().toUpperCase(),
               telefono: telefonoLimpio,
-              email: formData.email_cliente.trim() || undefined,
+              email: formData.email_cliente.trim().toLowerCase() || undefined,
               aviso_privacidad: true,
             },
           });
@@ -509,23 +502,17 @@ export default function NuevaOrdenPage() {
             body: {
               cliente_id: clienteId,
               tipo: formData.tipo_dispositivo,
-              marca: formData.marca.trim(),
-              modelo: formData.modelo.trim(),
-              color: formData.color.trim() || undefined,
-              imei_o_serie: formData.imei_o_serie.trim(),
+              marca: formData.marca.trim().toUpperCase(),
+              modelo: formData.modelo.trim().toUpperCase(),
+              color: formData.color.trim().toUpperCase() || undefined,
+              imei_o_serie: formData.imei_o_serie.trim().toUpperCase(),
               contrasena_equipo: formData.contrasena_equipo.trim() || undefined,
             },
           });
           dispositivoId = resDisp.dispositivo.id;
         } catch (err) {
           if (err.data?.dispositivo?.id) {
-            if (err.data.dispositivo.cliente_id === clienteId) {
-              dispositivoId = err.data.dispositivo.id;
-            } else {
-              throw new Error(
-                'Este IMEI o número de serie pertenece a otro cliente registrado. Selecciónalo como propietario o verifica el dato.',
-              );
-            }
+            dispositivoId = err.data.dispositivo.id;
           } else {
             throw err;
           }
@@ -535,9 +522,12 @@ export default function NuevaOrdenPage() {
       // 3. Crear Orden con fotos multipart
       const orderData = new FormData();
       orderData.append('dispositivo_id', dispositivoId);
-      orderData.append('falla_reportada', formData.falla_reportada.trim());
-      orderData.append('condicion_fisica', formData.condicion_fisica.trim());
-      orderData.append('accesorios', JSON.stringify(formData.accesorios));
+      orderData.append('falla_reportada', formData.falla_reportada.trim().toUpperCase());
+      orderData.append('condicion_fisica', formData.condicion_fisica.trim().toUpperCase());
+      orderData.append(
+        'accesorios',
+        JSON.stringify(formData.accesorios.map((a) => a.toUpperCase()))
+      );
       fotos.forEach((f) => orderData.append('fotos', f.file));
 
       const resOrden = await apiRequest('/api/ordenes', {
@@ -603,25 +593,16 @@ export default function NuevaOrdenPage() {
       {/* Contenido en 2 columnas */}
       <main className="max-w-7xl mx-auto px-4 sm:px-6 py-6 w-full">
         {error && (
-          <div className="fixed bottom-5 right-5 z-50 max-w-sm w-full p-4 rounded-2xl bg-[#0D1B3E] text-white border border-white/10 shadow-2xl flex items-start gap-3 text-xs">
-            <div className="w-7 h-7 rounded-xl bg-rose-500/20 text-rose-300 flex items-center justify-center shrink-0 mt-0.5">
-              <AlertCircle className="w-4 h-4" />
+          <div className="mb-6 p-4 rounded-2xl bg-rose-50 border border-rose-200 flex items-start gap-3 text-rose-700 text-xs">
+            <AlertCircle className="w-5 h-5 shrink-0 text-rose-500 mt-0.5" />
+            <div>
+              <span className="font-bold block mb-0.5">Verifica la información</span>
+              {error}
             </div>
-            <div className="flex-1">
-              <span className="font-bold block mb-0.5 text-white">Revisa la información</span>
-              <span className="text-slate-300 leading-relaxed">{error}</span>
-            </div>
-            <button
-              type="button"
-              onClick={() => setError(null)}
-              className="text-slate-400 hover:text-white cursor-pointer"
-            >
-              <X className="w-4 h-4" />
-            </button>
           </div>
         )}
 
-        <form noValidate onSubmit={handleSubmit}>
+        <form onSubmit={handleSubmit}>
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
             {/* COLUMNA IZQUIERDA (8 cols) */}
             <div className="lg:col-span-8 space-y-6">
@@ -664,7 +645,7 @@ export default function NuevaOrdenPage() {
                         type="text"
                         value={busquedaCliente}
                         onChange={(e) => setBusquedaCliente(e.target.value)}
-                        placeholder="Ej. Adair Hernandez o 3312345678..."
+                        placeholder="Ej. Juan Pérez o 3312345678..."
                         className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-9 pr-3.5 py-2 text-xs text-slate-800 focus:outline-none focus:bg-white focus:border-[#24529F]"
                       />
                     </div>
@@ -704,7 +685,7 @@ export default function NuevaOrdenPage() {
                             Cliente recurrente vinculado: {clienteExistente.nombre_completo}
                           </p>
                           <p className="text-[11px] text-[#2563EB] mt-0.5">
-                            Esta orden se sumará a su historial existente.
+                            Esta orden se sumará a su historial existente sin duplicar su registro.
                           </p>
                         </div>
                       </div>
@@ -762,7 +743,7 @@ export default function NuevaOrdenPage() {
                       disabled={Boolean(clienteExistente)}
                       value={formData.nombre_cliente}
                       onChange={handleChange}
-                      placeholder="Ej. Carlos Mendoza"
+                      placeholder="Ej. JUAN PÉREZ LÓPEZ"
                       className="w-full bg-white disabled:bg-slate-50 disabled:text-slate-500 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs text-slate-900 focus:outline-none focus:border-[#24529F]"
                     />
                   </div>
@@ -798,17 +779,8 @@ export default function NuevaOrdenPage() {
                       value={formData.email_cliente}
                       onChange={handleChange}
                       placeholder="Ej. cliente@correo.com"
-                      className={`w-full bg-white disabled:bg-slate-50 disabled:text-slate-500 border rounded-xl px-3.5 py-2.5 text-xs text-slate-900 focus:outline-none ${
-                        !emailValido
-                          ? 'border-rose-300 focus:border-rose-500 bg-rose-50/20'
-                          : 'border-slate-200 focus:border-[#24529F]'
-                      }`}
+                      className="w-full bg-white disabled:bg-slate-50 disabled:text-slate-500 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs text-slate-900 focus:outline-none focus:border-[#24529F]"
                     />
-                    {!emailValido && (
-                      <p className="text-[11px] text-rose-600 font-medium mt-1">
-                        Ingresa un correo válido (ej. nombre@dominio.com)
-                      </p>
-                    )}
                   </div>
                 </div>
               </section>
@@ -846,7 +818,7 @@ export default function NuevaOrdenPage() {
                 {equiposCliente.length > 0 && (
                   <div className="space-y-2">
                     <p className="text-[11px] font-semibold text-slate-500">
-                      Equipos registrados de este cliente:
+                      Equipos registrados de este cliente (clic para reutilizar y acumular historial):
                     </p>
                     <div className="flex flex-wrap gap-2">
                       {equiposCliente.map((eq) => {
@@ -879,15 +851,8 @@ export default function NuevaOrdenPage() {
                   <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-3 flex items-center gap-2.5 text-xs text-emerald-800">
                     <History className="w-4 h-4 text-emerald-600 shrink-0" />
                     <span>
-                      Equipo reconocido por su {esCelular ? 'IMEI' : 'S/N'}. Esta orden se agregará a su historial técnico.
+                      Equipo reconocido por su {esCelular ? 'IMEI' : 'S/N'}. Esta orden se agregará a su historial técnico (RF-15).
                     </span>
-                  </div>
-                )}
-
-                {avisoDispositivoAjeno && (
-                  <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 flex items-center gap-2.5 text-xs text-amber-800">
-                    <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
-                    <span>{avisoDispositivoAjeno}</span>
                   </div>
                 )}
 
@@ -996,7 +961,6 @@ export default function NuevaOrdenPage() {
                         type="text"
                         name="imei_o_serie"
                         required
-                        maxLength={esCelular ? 15 : 30}
                         value={formData.imei_o_serie}
                         onChange={handleChange}
                         placeholder={esCelular ? 'Ej. 356984091234567' : 'Ej. SN-ABC12345678'}
@@ -1033,7 +997,7 @@ export default function NuevaOrdenPage() {
                     <h2 className="font-bold text-base text-[#0B0D12]">Estado inicial</h2>
                   </div>
                   <span className="text-xs text-slate-400">
-                    Se incluirá en la nota de recepción
+                    Esta información queda asentada en la nota de recepción
                   </span>
                 </div>
 
@@ -1048,7 +1012,7 @@ export default function NuevaOrdenPage() {
                       rows={3}
                       value={formData.falla_reportada}
                       onChange={handleChange}
-                      placeholder="Ej. No enciende o no detecta cartuchos de tinta..."
+                      placeholder="Ej. NO ENCIENDE O NO DETECTA CARTUCHOS DE TINTA..."
                       className="w-full bg-white border border-slate-200 rounded-xl p-3 text-xs text-slate-900 focus:outline-none focus:border-[#24529F] resize-none"
                     />
                   </div>
@@ -1063,7 +1027,7 @@ export default function NuevaOrdenPage() {
                       rows={3}
                       value={formData.condicion_fisica}
                       onChange={handleChange}
-                      placeholder="Ej. Carcasa con rayones leves de uso; pantalla sin grietas."
+                      placeholder="Ej. CARCASA CON RAYONES LEVES DE USO; PANTALLA SIN GRIETAS."
                       className="w-full bg-white border border-slate-200 rounded-xl p-3 text-xs text-slate-900 focus:outline-none focus:border-[#24529F] resize-none"
                     />
                   </div>
@@ -1132,9 +1096,9 @@ export default function NuevaOrdenPage() {
                         <input
                           type="text"
                           value={otroAccesorio}
-                          onChange={(e) => setOtroAccesorio(e.target.value)}
+                          onChange={(e) => setOtroAccesorio(e.target.value.toUpperCase())}
                           onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), handleAgregarOtroAccesorio())}
-                          placeholder="Ej. Cable USB, Mouse..."
+                          placeholder="EJ. CABLE USB, MOUSE..."
                           autoFocus
                           className="px-2.5 py-1 text-xs border border-slate-200 rounded-xl w-36 focus:outline-none focus:border-[#24529F]"
                         />
@@ -1170,7 +1134,7 @@ export default function NuevaOrdenPage() {
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-2">
                     Fotografías de recepción *{' '}
-                    <span className="text-slate-400 font-normal">· mínimo 1, máximo 5 · JPG o PNG hasta 15 MB</span>
+                    <span className="text-slate-400 font-normal">· mínimo 1, máximo 5 · JPG o PNG hasta 5 MB</span>
                   </label>
 
                   <input
@@ -1238,7 +1202,7 @@ export default function NuevaOrdenPage() {
 
                 <div className="bg-[#0D1B3E] rounded-2xl p-4 text-white shadow-inner space-y-2.5">
                   <span className="text-[10px] uppercase font-mono tracking-wider text-slate-400 font-bold block">
-                    Folio de la orden
+                    FOLIO A GENERAR
                   </span>
                   <div className="text-xl font-bold font-mono tracking-wide text-white">
                     {folioEstimado}
