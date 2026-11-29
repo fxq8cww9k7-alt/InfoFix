@@ -104,6 +104,7 @@ export default function NuevaOrdenPage() {
   const [busquedaCliente, setBusquedaCliente] = useState('');
   const [sugerenciasClientes, setSugerenciasClientes] = useState([]);
   const [clienteExistente, setClienteExistente] = useState(null);
+  const [avisoPrivacidad, setAvisoPrivacidad] = useState(false);
   const [editandoTelCliente, setEditandoTelCliente] = useState(false);
   const [nuevoTelCliente, setNuevoTelCliente] = useState('');
   const [actualizandoTel, setActualizandoTel] = useState(false);
@@ -250,6 +251,7 @@ export default function NuevaOrdenPage() {
    */
   const limpiarClienteSeleccionado = () => {
     setClienteExistente(null);
+    setAvisoPrivacidad(false);
     setEquiposCliente([]);
     setEditandoTelCliente(false);
     setDispositivoExistente(null);
@@ -369,7 +371,7 @@ export default function NuevaOrdenPage() {
     if (!files.length) return;
 
     const formatosPermitidos = ['image/jpeg', 'image/png', 'image/jpg'];
-    const maxBytes = 15 * 1024 * 1024;
+    const maxBytes = 5 * 1024 * 1024;
 
     for (const f of files) {
       if (!formatosPermitidos.includes(f.type) && !/\.(jpg|jpeg|png)$/i.test(f.name)) {
@@ -378,7 +380,7 @@ export default function NuevaOrdenPage() {
         return;
       }
       if (f.size > maxBytes) {
-        setError(`El archivo "${f.name}" supera el límite máximo permitido de 15 MB.`);
+        setError(`El archivo "${f.name}" supera el límite máximo permitido de 5 MB.`);
         if (fileInputRef.current) fileInputRef.current.value = '';
         return;
       }
@@ -414,7 +416,8 @@ export default function NuevaOrdenPage() {
   const telefonoValido = telefonoLimpio.length === 10;
   const emailTrim = formData.email_cliente.trim();
   const emailValido = !emailTrim || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailTrim);
-  const datosClienteCompletos = nombreLleno && telefonoValido && emailValido;
+  const privacidadValida = Boolean(clienteExistente) || avisoPrivacidad;
+  const datosClienteCompletos = nombreLleno && telefonoValido && emailValido && privacidadValida;
 
   const imeiLleno = formData.imei_o_serie.trim().length > 0;
   const imeiValido = esCelular
@@ -471,7 +474,11 @@ export default function NuevaOrdenPage() {
       !accesoriosValidos ||
       !fotosValidas
     ) {
-      setError('Por favor completa todos los campos obligatorios y adjunta al menos 1 fotografía.');
+      setError(
+        !privacidadValida
+          ? 'Debes aceptar el aviso de privacidad para registrar un cliente nuevo.'
+          : 'Por favor completa todos los campos obligatorios y adjunta al menos 1 fotografía.',
+      );
       setLoading(false);
       return;
     }
@@ -487,7 +494,7 @@ export default function NuevaOrdenPage() {
               nombre_completo: formData.nombre_cliente.trim(),
               telefono: telefonoLimpio,
               email: formData.email_cliente.trim() || undefined,
-              aviso_privacidad: true,
+              aviso_privacidad: avisoPrivacidad,
             },
           });
           clienteId = resCli.cliente.id;
@@ -811,6 +818,24 @@ export default function NuevaOrdenPage() {
                     )}
                   </div>
                 </div>
+
+                {/* Aviso de Privacidad obligatorio para clientes nuevos */}
+                {!clienteExistente && (
+                  <label className="flex items-start gap-2.5 p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-700 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={avisoPrivacidad}
+                      onChange={(e) => {
+                        setAvisoPrivacidad(e.target.checked);
+                        setError(null);
+                      }}
+                      className="mt-0.5 rounded border-slate-300 text-[#24529F]"
+                    />
+                    <span>
+                      <strong>Aviso de Privacidad (LFPDPPP) *:</strong> El cliente autoriza el resguardo de sus datos de contacto exclusivamente para el seguimiento y garantía de este servicio técnico.
+                    </span>
+                  </label>
+                )}
               </section>
 
               {/* CARD 2: DISPOSITIVO */}
@@ -941,7 +966,7 @@ export default function NuevaOrdenPage() {
                     )}
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                     <div>
                       <label className="block text-xs font-medium text-slate-700 mb-1.5">
                         Marca *
@@ -968,6 +993,20 @@ export default function NuevaOrdenPage() {
                         value={formData.modelo}
                         onChange={handleChange}
                         placeholder={placeholders.modelo}
+                        className="w-full bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs text-slate-900 focus:outline-none focus:border-[#24529F]"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                        Color (opcional)
+                      </label>
+                      <input
+                        type="text"
+                        name="color"
+                        value={formData.color}
+                        onChange={handleChange}
+                        placeholder="Ej. Negro, Azul"
                         className="w-full bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs text-slate-900 focus:outline-none focus:border-[#24529F]"
                       />
                     </div>
@@ -1170,7 +1209,7 @@ export default function NuevaOrdenPage() {
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-2">
                     Fotografías de recepción *{' '}
-                    <span className="text-slate-400 font-normal">· mínimo 1, máximo 5 · JPG o PNG hasta 15 MB</span>
+                    <span className="text-slate-400 font-normal">· mínimo 1, máximo 5 · JPG o PNG hasta 5 MB</span>
                   </label>
 
                   <input
@@ -1297,7 +1336,11 @@ export default function NuevaOrdenPage() {
                   ) : (
                     <div className="text-amber-600 font-medium flex items-center gap-1.5">
                       <span className="w-3.5 text-center font-bold">•</span>
-                      <span>Datos del cliente pendientes</span>
+                      <span>
+                        {!privacidadValida && nombreLleno && telefonoValido
+                          ? 'Falta aceptar el aviso de privacidad'
+                          : 'Datos del cliente pendientes'}
+                      </span>
                     </div>
                   )}
 
