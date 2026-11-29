@@ -1,7 +1,8 @@
 /**
  * @file NuevaOrdenPage.jsx
- * @description Recepción de órdenes con búsqueda/actualización de clientes, reutilización de equipos por IMEI/SN,
- *              tipos de dispositivo extendidos, normalización a mayúsculas y redirección a la nota imprimible con QR (P6 / P12).
+ * @description Recepción de órdenes con búsqueda/actualización de clientes, aviso de privacidad obligatorio,
+ *              reutilización de equipos por IMEI/SN, tipos de dispositivo extendidos, normalización a mayúsculas
+ *              y redirección a la nota imprimible con QR (P6 / P12).
  * @task T11 (RF-02, RF-03, RF-04, RF-05, RF-07)
  * @author Yahúm Adair Hernández Martínez
  */
@@ -106,6 +107,7 @@ export default function NuevaOrdenPage() {
   const [busquedaCliente, setBusquedaCliente] = useState('');
   const [sugerenciasClientes, setSugerenciasClientes] = useState([]);
   const [clienteExistente, setClienteExistente] = useState(null);
+  const [avisoPrivacidad, setAvisoPrivacidad] = useState(false);
   const [editandoTelCliente, setEditandoTelCliente] = useState(false);
   const [nuevoTelCliente, setNuevoTelCliente] = useState('');
   const [actualizandoTel, setActualizandoTel] = useState(false);
@@ -245,6 +247,7 @@ export default function NuevaOrdenPage() {
    */
   const limpiarClienteSeleccionado = () => {
     setClienteExistente(null);
+    setAvisoPrivacidad(false);
     setEquiposCliente([]);
     setEditandoTelCliente(false);
     setDispositivoExistente(null);
@@ -413,7 +416,8 @@ export default function NuevaOrdenPage() {
   const nombreLleno = formData.nombre_cliente.trim().length > 0;
   const telefonoLimpio = formData.telefono_cliente.replace(/\D/g, '');
   const telefonoValido = telefonoLimpio.length === 10;
-  const datosClienteCompletos = nombreLleno && telefonoValido;
+  const privacidadValida = Boolean(clienteExistente) || avisoPrivacidad;
+  const datosClienteCompletos = nombreLleno && telefonoValido && privacidadValida;
 
   const imeiLleno = formData.imei_o_serie.trim().length > 0;
   const imeiValido = esCelular
@@ -464,7 +468,9 @@ export default function NuevaOrdenPage() {
       !accesoriosValidos ||
       !fotosValidas
     ) {
-      setError('Por favor completa todos los campos obligatorios y adjunta al menos 1 fotografía.');
+      setError(
+        'Por favor completa todos los campos obligatorios, marca el aviso de privacidad y adjunta al menos 1 fotografía.'
+      );
       setLoading(false);
       return;
     }
@@ -480,7 +486,7 @@ export default function NuevaOrdenPage() {
               nombre_completo: formData.nombre_cliente.trim().toUpperCase(),
               telefono: telefonoLimpio,
               email: formData.email_cliente.trim().toLowerCase() || undefined,
-              aviso_privacidad: true,
+              aviso_privacidad: avisoPrivacidad,
             },
           });
           clienteId = resCli.cliente.id;
@@ -783,6 +789,24 @@ export default function NuevaOrdenPage() {
                     />
                   </div>
                 </div>
+
+                {/* Aviso de Privacidad obligatorio para clientes nuevos (RF-02 / LFPDPPP) */}
+                {!clienteExistente && (
+                  <label className="flex items-start gap-2.5 p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-700 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={avisoPrivacidad}
+                      onChange={(e) => {
+                        setAvisoPrivacidad(e.target.checked);
+                        setError(null);
+                      }}
+                      className="mt-0.5 rounded border-slate-300 text-[#24529F]"
+                    />
+                    <span>
+                      <strong>Aviso de Privacidad (LFPDPPP) *:</strong> El cliente autoriza el resguardo de sus datos de contacto exclusivamente para el seguimiento y garantía de este servicio técnico.
+                    </span>
+                  </label>
+                )}
               </section>
 
               {/* CARD 2: DISPOSITIVO */}
@@ -906,7 +930,7 @@ export default function NuevaOrdenPage() {
                     )}
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                     <div>
                       <label className="block text-xs font-medium text-slate-700 mb-1.5">
                         Marca *
@@ -933,6 +957,20 @@ export default function NuevaOrdenPage() {
                         value={formData.modelo}
                         onChange={handleChange}
                         placeholder={placeholders.modelo}
+                        className="w-full bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs text-slate-900 focus:outline-none focus:border-[#24529F]"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                        Color (opcional)
+                      </label>
+                      <input
+                        type="text"
+                        name="color"
+                        value={formData.color}
+                        onChange={handleChange}
+                        placeholder="Ej. NEGRO, AZUL"
                         className="w-full bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs text-slate-900 focus:outline-none focus:border-[#24529F]"
                       />
                     </div>
@@ -1261,7 +1299,11 @@ export default function NuevaOrdenPage() {
                   ) : (
                     <div className="text-amber-600 font-medium flex items-center gap-1.5">
                       <span className="w-3.5 text-center font-bold">•</span>
-                      <span>Datos del cliente pendientes</span>
+                      <span>
+                        {!privacidadValida
+                          ? 'Falta aceptar el aviso de privacidad'
+                          : 'Datos del cliente pendientes'}
+                      </span>
                     </div>
                   )}
 

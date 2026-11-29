@@ -77,7 +77,10 @@ export default function AuthPage() {
 
   /**
    * Procesa el inicio de sesión del personal del taller (RF-01).
-   * Limpia los campos en caso de error según especifica la ERS.
+   * Conecta la casilla "Mantener sesión" y limpia los campos en caso de error.
+   *
+   * @param {React.FormEvent<HTMLFormElement>} e Evento de envío del formulario.
+   * @returns {Promise<void>}
    */
   const handleLogin = async (e) => {
     e.preventDefault();
@@ -88,11 +91,11 @@ export default function AuthPage() {
     setLoading(true);
     setError(null);
     try {
-      await login(formData.email.trim(), formData.password);
+      await login(formData.email.trim(), formData.password, mantenerSesion);
       navigate('/dashboard');
     } catch (err) {
-      // RF-01: Limpiar campos de contraseña al fallar y mostrar mensaje estándar
-      setFormData((prev) => ({ ...prev, password: '' }));
+      // RF-01: Limpiar campos al fallar y mostrar mensaje estándar
+      setFormData((prev) => ({ ...prev, email: '', password: '' }));
       setError(err.message || 'Correo o contraseña incorrectos');
     } finally {
       setLoading(false);
@@ -101,6 +104,9 @@ export default function AuthPage() {
 
   /**
    * Procesa el registro de un nuevo técnico o encargado del taller (P2).
+   *
+   * @param {React.FormEvent<HTMLFormElement>} e Evento de envío del formulario.
+   * @returns {Promise<void>}
    */
   const handleRegistro = async (e) => {
     e.preventDefault();
@@ -138,6 +144,9 @@ export default function AuthPage() {
 
   /**
    * Envía solicitud de enlace de recuperación de contraseña (P3).
+   *
+   * @param {React.FormEvent<HTMLFormElement>} e Evento de envío del formulario.
+   * @returns {Promise<void>}
    */
   const handleRecuperar = async (e) => {
     e.preventDefault();
@@ -390,10 +399,11 @@ export default function AuthPage() {
                       value={formData.confirmar_password}
                       onChange={handleChange}
                       placeholder="••••••••••"
-                      className={`w-full border rounded-xl px-3.5 py-2.5 text-sm text-[#0B0D12] focus:outline-none ${passwordsNoCoinciden
-                        ? 'border-[#C53030] bg-[#FDECEC]/30'
-                        : 'border-slate-300 focus:border-[#24529F]'
-                        }`}
+                      className={`w-full border rounded-xl px-3.5 py-2.5 text-sm text-[#0B0D12] focus:outline-none ${
+                        passwordsNoCoinciden
+                          ? 'border-[#C53030] bg-[#FDECEC]/30'
+                          : 'border-slate-300 focus:border-[#24529F]'
+                      }`}
                     />
                   </div>
                 </div>
@@ -412,8 +422,9 @@ export default function AuthPage() {
                     {[1, 2, 3, 4].map((barra) => (
                       <div
                         key={barra}
-                        className={`h-1 rounded-full transition-colors ${seguridad.nivel >= barra ? 'bg-[#1F8A4C]' : 'bg-slate-200'
-                          }`}
+                        className={`h-1 rounded-full transition-colors ${
+                          seguridad.nivel >= barra ? 'bg-[#1F8A4C]' : 'bg-slate-200'
+                        }`}
                       />
                     ))}
                   </div>
@@ -559,7 +570,9 @@ export default function AuthPage() {
 
               <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800 text-left mb-6">
                 <p className="font-semibold">¿No recibiste nada?</p>
-                <p className="mt-0.5">Revisa tu carpeta de spam o confirma con el encargado del taller que tu cuenta esté registrada.</p>
+                <p className="mt-0.5">
+                  Revisa tu carpeta de spam o confirma con el encargado del taller que tu cuenta esté registrada.
+                </p>
               </div>
 
               <button

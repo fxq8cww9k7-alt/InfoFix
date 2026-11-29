@@ -45,8 +45,12 @@ function normalizarEvidencias(evidencias) {
   const listaCruda = Array.isArray(evidencias)
     ? evidencias
     : [
-        ...(evidencias.antes || []).map((e) => (typeof e === 'string' ? { ruta: e, etapa: 'Antes' } : { ...e, etapa: 'Antes' })),
-        ...(evidencias.despues || []).map((e) => (typeof e === 'string' ? { ruta: e, etapa: 'Después' } : { ...e, etapa: 'Después' })),
+        ...(evidencias.antes || []).map((e) =>
+          typeof e === 'string' ? { ruta: e, etapa: 'Antes' } : { ...e, etapa: 'Antes' }
+        ),
+        ...(evidencias.despues || []).map((e) =>
+          typeof e === 'string' ? { ruta: e, etapa: 'Después' } : { ...e, etapa: 'Después' }
+        ),
       ];
 
   return listaCruda
@@ -356,6 +360,13 @@ export default function PublicVerifyPage() {
             <span>NOM-174-SCFI-2007 • InfoFIX CUCEI</span>
           </div>
         </div>
+
+        {/* Leyenda legal LFPC (Otros requisitos – Legales) */}
+        <footer className="pt-2 text-[11px] text-slate-500 leading-relaxed text-center px-2">
+          InfoFIX documenta exclusivamente el historial técnico y los términos de garantía registrados por el taller.
+          La responsabilidad legal de hacer válida la garantía conforme a la Ley Federal de Protección al Consumidor (LFPC)
+          corresponde únicamente al taller emisor.
+        </footer>
       </main>
     </div>
   );
