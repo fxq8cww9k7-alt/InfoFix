@@ -19,8 +19,8 @@ import {
   Wrench,
   Menu,
   X,
-  PanelLeftClose,
-  PanelLeftOpen,
+  ChevronLeft,
+  ChevronRight,
 } from 'lucide-react';
 
 const STORAGE_KEY = 'infofix_sidebar_colapsada';
@@ -226,12 +226,16 @@ export default function TallerSidebar({ ordenesActivas = null }) {
           <aside className="relative z-10 w-72 max-w-[85vw] bg-[#0D1B3E] text-slate-300 flex flex-col justify-between h-full shadow-2xl">
             <div className="overflow-y-auto">
               <div className="p-5 flex items-center justify-between border-b border-white/10">
-                <div className="flex items-center gap-3">
+                <Link
+                  to="/dashboard"
+                  onClick={() => setMenuMovilAbierto(false)}
+                  className="flex items-center gap-3 hover:opacity-90 transition-opacity"
+                >
                   <div className="w-9 h-9 rounded-xl bg-[#24529F] flex items-center justify-center text-white shadow-sm">
                     <Wrench className="w-5 h-5" />
                   </div>
                   <span className="font-bold text-white text-lg tracking-tight">InfoFIX</span>
-                </div>
+                </Link>
                 <button
                   type="button"
                   onClick={() => setMenuMovilAbierto(false)}
@@ -283,34 +287,41 @@ export default function TallerSidebar({ ordenesActivas = null }) {
         }`}
       >
         <div className="overflow-y-auto overflow-x-hidden">
-          {/* Cabecera InfoFIX + Botón contraer */}
+          {/* Cabecera InfoFIX */}
           <div
-            className={`p-5 flex items-center border-b border-white/10 ${
-              colapsada ? 'justify-center' : 'justify-between'
+            className={`flex items-center justify-between border-b border-white/10 ${
+              colapsada ? 'px-3 py-5' : 'p-5'
             }`}
           >
-            {!colapsada && (
-              <div className="flex items-center gap-3 overflow-hidden">
-                <div className="w-9 h-9 rounded-xl bg-[#24529F] flex items-center justify-center text-white shadow-sm shrink-0">
-                  <Wrench className="w-5 h-5" />
-                </div>
+            <Link
+              to="/dashboard"
+              className="flex items-center gap-3 overflow-hidden hover:opacity-90 transition-opacity"
+              title="Ir al inicio"
+            >
+              <div
+                className={`${
+                  colapsada ? 'w-8 h-8' : 'w-9 h-9'
+                } rounded-xl bg-[#24529F] flex items-center justify-center text-white shadow-sm shrink-0 transition-all`}
+              >
+                <Wrench className={colapsada ? 'w-4 h-4' : 'w-5 h-5'} />
+              </div>
+              {!colapsada && (
                 <span className="font-bold text-white text-lg tracking-tight truncate">
                   InfoFIX
                 </span>
-              </div>
-            )}
-
+              )}
+            </Link>
             <button
               type="button"
               onClick={toggleColapsada}
-              className="p-2 rounded-xl hover:bg-white/10 text-slate-300 hover:text-white transition-colors cursor-pointer shrink-0"
+              className="p-1 rounded-md text-slate-500 hover:text-slate-200 hover:bg-white/5 transition-colors cursor-pointer shrink-0"
               title={colapsada ? 'Expandir menú' : 'Contraer menú'}
               aria-label={colapsada ? 'Expandir menú' : 'Contraer menú'}
             >
               {colapsada ? (
-                <PanelLeftOpen className="w-5 h-5" />
+                <ChevronRight className="w-3.5 h-3.5" />
               ) : (
-                <PanelLeftClose className="w-5 h-5" />
+                <ChevronLeft className="w-4 h-4" />
               )}
             </button>
           </div>

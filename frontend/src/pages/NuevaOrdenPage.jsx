@@ -185,28 +185,38 @@ export default function NuevaOrdenPage() {
 
     const timer = setTimeout(() => {
       apiRequest(`/api/dispositivos?imei_o_serie=${encodeURIComponent(serie)}`)
-        .then((data) => {
+        .then(async (data) => {
           const disp = data.dispositivo;
           if (!disp) return;
 
-          if (clienteExistente && disp.cliente_id === clienteExistente.id) {
-            setAvisoDispositivoAjeno(null);
-            setDispositivoExistente(disp);
-            setFormData((prev) => ({
-              ...prev,
-              tipo_dispositivo: disp.tipo || prev.tipo_dispositivo,
-              marca: disp.marca || prev.marca,
-              modelo: disp.modelo || prev.modelo,
-              color: disp.color || prev.color,
-            }));
-          } else {
+          if (clienteExistente && disp.cliente_id !== clienteExistente.id) {
             setDispositivoExistente(null);
             setAvisoDispositivoAjeno(
-              clienteExistente
-                ? 'Este IMEI o número de serie ya está registrado a nombre de otro cliente.'
-                : 'Este IMEI o número de serie ya está registrado a un cliente existente. Selecciónalo arriba si es el mismo propietario.',
+              'Este IMEI o número de serie ya está registrado a nombre de otro cliente.',
             );
+            return;
           }
+
+          if (!clienteExistente && disp.cliente_id) {
+            try {
+              const ficha = await apiRequest(`/api/clientes/${disp.cliente_id}`);
+              if (ficha?.cliente) {
+                await seleccionarClienteExistente(ficha.cliente);
+              }
+            } catch {
+              // Si falla la carga del dueño, continuamos autocompletando el dispositivo
+            }
+          }
+
+          setAvisoDispositivoAjeno(null);
+          setDispositivoExistente(disp);
+          setFormData((prev) => ({
+            ...prev,
+            tipo_dispositivo: disp.tipo || prev.tipo_dispositivo,
+            marca: disp.marca || prev.marca,
+            modelo: disp.modelo || prev.modelo,
+            color: disp.color || prev.color,
+          }));
         })
         .catch(() => {
           setDispositivoExistente(null);
