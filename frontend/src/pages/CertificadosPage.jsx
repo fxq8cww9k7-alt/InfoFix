@@ -1,6 +1,7 @@
 /**
  * @file CertificadosPage.jsx
  * @description Listado de certificados digitales emitidos con filtro de vigencia de garantía y accesos a impresión y verificación pública.
+ * @task T22 (RF-10, RF-11, RF-12)
  * @author Yahúm Adair Hernández Martínez
  */
 
@@ -16,6 +17,7 @@ import {
   ShieldCheck,
   ShieldAlert,
   X,
+  ArrowLeft,
 } from 'lucide-react';
 
 /**
@@ -76,8 +78,17 @@ export default function CertificadosPage() {
       <div className="flex-1 flex flex-col min-w-0">
         {/* Barra superior */}
         <header className="bg-white border-b border-slate-200 px-6 lg:px-8 py-3.5 flex items-center justify-between gap-4 shadow-sm sticky top-0 z-20">
-          <div className="text-xs font-medium text-slate-500">
-            Registros / <span className="text-[#0B0D12] font-semibold">Certificados</span>
+          <div className="flex items-center gap-2.5 text-xs font-medium text-slate-500">
+            <Link
+              to="/dashboard"
+              className="lg:hidden p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 transition-colors"
+              title="Volver al inicio"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+            </Link>
+            <span>
+              Registros / <span className="text-[#0B0D12] font-semibold">Certificados</span>
+            </span>
           </div>
 
           <form
@@ -173,17 +184,18 @@ export default function CertificadosPage() {
                   </thead>
                   <tbody className="divide-y divide-slate-100">
                     {certificados.map((cert) => {
-                      const tokenCert = cert.token_uuid || cert.token;
-                      const vigente = cert.garantia_estado
-                        ? cert.garantia_estado === 'Vigente'
-                        : Boolean(cert.garantia?.vigente ?? cert.garantia_vigente);
-                      const fechaFin = cert.garantia?.fecha_fin ?? cert.garantia_fin;
+                      const certToken = cert.token_uuid || cert.token;
+                      const vigente =
+                        cert.garantia?.vigente ??
+                        cert.garantia_vigente ??
+                        (cert.garantia_estado === 'Vigente' || cert.garantia?.estado === 'Vigente');
+                      const fechaFin = cert.garantia?.fecha_fin ?? cert.garantia?.fin ?? cert.garantia_fin;
                       const marca = cert.dispositivo?.marca ?? cert.marca ?? '';
                       const modelo = cert.dispositivo?.modelo ?? cert.modelo ?? '';
                       const clienteNombre = cert.cliente?.nombre_completo ?? cert.cliente ?? '—';
 
                       return (
-                        <tr key={tokenCert || cert.orden_id || cert.id} className="hover:bg-slate-50/80 transition-colors">
+                        <tr key={certToken || cert.orden_id || cert.id} className="hover:bg-slate-50/80 transition-colors">
                           <td className="py-3 px-4 font-mono font-bold text-[#0B0D12] whitespace-nowrap">
                             {cert.folio}
                           </td>
@@ -215,10 +227,10 @@ export default function CertificadosPage() {
                           </td>
                           <td className="py-3 px-4 text-right whitespace-nowrap">
                             <div className="inline-flex items-center gap-1.5">
-                              {tokenCert && (
+                              {certToken && (
                                 <>
                                   <Link
-                                    to={`/certificados/${tokenCert}`}
+                                    to={`/certificados/${certToken}`}
                                     className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold shadow-sm transition-all"
                                     title="Abrir certificado imprimible Media Carta"
                                   >
@@ -226,7 +238,7 @@ export default function CertificadosPage() {
                                     Imprimir
                                   </Link>
                                   <a
-                                    href={`/verificar/${tokenCert}`}
+                                    href={`/verificar/${certToken}`}
                                     target="_blank"
                                     rel="noreferrer"
                                     className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-[#0D1B3E] hover:bg-[#12284A] text-white text-xs font-semibold shadow-sm transition-all"

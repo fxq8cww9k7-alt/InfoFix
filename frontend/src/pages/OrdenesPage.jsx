@@ -1,14 +1,15 @@
 /**
  * @file OrdenesPage.jsx
  * @description Listado completo de órdenes de reparación (activas y entregadas) con filtros por etapa y búsqueda.
+ * @task T14 (RF-13, RF-14)
  * @author Yahúm Adair Hernández Martínez
  */
 
 import { useState, useEffect } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { apiRequest } from '../api/client';
 import TallerSidebar from '../components/TallerSidebar';
-import { Search, Plus, FileText, X } from 'lucide-react';
+import { Search, Plus, FileText, X, ArrowLeft } from 'lucide-react';
 
 const ESTADOS = ['Recibido', 'Diagnóstico', 'Reparación', 'Pruebas', 'Entregado'];
 
@@ -53,6 +54,7 @@ function formatearFecha(fecha) {
  * @returns {JSX.Element} Vista de tabla de órdenes con barra de búsqueda y filtro por estados.
  */
 export default function OrdenesPage() {
+  const navigate = useNavigate();
   const [ordenes, setOrdenes] = useState([]);
   const [resumen, setResumen] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -132,8 +134,17 @@ export default function OrdenesPage() {
       <div className="flex-1 flex flex-col min-w-0">
         {/* Barra superior */}
         <header className="bg-white border-b border-slate-200 px-6 lg:px-8 py-3.5 flex items-center justify-between gap-4 shadow-sm sticky top-0 z-20">
-          <div className="text-xs font-medium text-slate-500">
-            Taller / <span className="text-[#0B0D12] font-semibold">Órdenes</span>
+          <div className="flex items-center gap-2.5 text-xs font-medium text-slate-500">
+            <Link
+              to="/dashboard"
+              className="lg:hidden p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 transition-colors"
+              title="Volver al inicio"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+            </Link>
+            <span>
+              Taller / <span className="text-[#0B0D12] font-semibold">Órdenes</span>
+            </span>
           </div>
 
           <div className="flex flex-col items-end">
@@ -255,7 +266,14 @@ export default function OrdenesPage() {
                     {ordenes.map((ord) => {
                       const estilo = obtenerEstiloEstado(ord.estado);
                       return (
-                        <tr key={ord.id} className="hover:bg-slate-50/80 transition-colors">
+                        <tr
+                          key={ord.id}
+                          onClick={() => {
+                            if (window.getSelection()?.toString()) return;
+                            navigate(`/ordenes/${ord.id}`);
+                          }}
+                          className="hover:bg-slate-50/80 transition-colors cursor-pointer"
+                        >
                           <td className="py-3 px-4 font-mono font-bold text-[#0B0D12] whitespace-nowrap">
                             {ord.folio}
                           </td>

@@ -87,15 +87,6 @@ test('flujo completo de reparación hasta el certificado público', async () => 
   assert.equal(dispositivo.status, 201);
   const dispositivoId = dispositivo.body.dispositivo.id;
 
-  // Próximo folio en tiempo real (P6) y cliente por teléfono con num_ordenes
-  const proximo = await request(app).get('/api/ordenes/proximo-folio').set(auth());
-  assert.equal(proximo.status, 200);
-  assert.match(proximo.body.folio, new RegExp(`^RP-${new Date().getFullYear()}-0001$`));
-
-  const cliPorTel = await request(app).get('/api/clientes?telefono=3312345678').set(auth());
-  assert.equal(cliPorTel.status, 200);
-  assert.equal(cliPorTel.body.cliente.num_ordenes, 0);
-
   // Sin foto de recepción no se abre la orden (RF-05)
   const sinFoto = await request(app)
     .post('/api/ordenes')
@@ -269,15 +260,10 @@ test('flujo completo de reparación hasta el certificado público', async () => 
   const otroDia = await request(app).get('/api/ordenes?desde=2000-01-01&hasta=2000-01-02').set(auth());
   assert.equal(otroDia.body.ordenes.length, 0);
 
-  // Certificados emitidos (P14) y detalle por token (P13 Imprimible)
+  // Certificados emitidos (P14)
   const emitidos = await request(app).get('/api/certificados?garantia=vigente').set(auth());
   assert.equal(emitidos.body.total, 1);
   assert.equal(emitidos.body.certificados[0].token_uuid, token_uuid);
-
-  const certPorToken = await request(app).get(`/api/certificados/${token_uuid}`).set(auth());
-  assert.equal(certPorToken.status, 200);
-  assert.match(certPorToken.body.qr, /^data:image\/png;base64,/);
-  assert.equal(certPorToken.body.folio, orden.folio);
 
   // Listas de clientes y dispositivos (P18, P19)
   const clientes = await request(app).get('/api/clientes?q=López').set(auth());

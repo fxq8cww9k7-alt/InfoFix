@@ -2,6 +2,7 @@
  * @file ordenes.routes.js
  * @description Rutas de órdenes de reparación: apertura, estados, fotos, piezas, garantía,
  *              nota de servicio, certificado y avisos al cliente.
+ * @task T12, T13, T15, T16, T17, T20, T21 (RF-04 a RF-11, RF-14; pantallas P6–P13, P17)
  * @author María Fernanda González Rodríguez
  */
 const express = require('express');
@@ -217,7 +218,7 @@ router.get('/:id/certificado', async (req, res) => {
     ...detalle,
     dispositivo: { ...dispositivo, imei_o_serie: certificados.enmascarar(dispositivo.imei_o_serie) },
   };
-  res.json({ orden, certificado, taller: config.taller });
+  res.json({ orden, certificado });
 });
 
 // P10: avisos al cliente

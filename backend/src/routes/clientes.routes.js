@@ -1,6 +1,7 @@
 /**
  * @file clientes.routes.js
  * @description Registro, búsqueda, ficha y edición de clientes.
+ * @task T09 (RF-02; pantalla P18)
  * @author María Fernanda González Rodríguez
  */
 const express = require('express');
@@ -13,14 +14,7 @@ const router = express.Router();
 const COLUMNAS = 'id, nombre_completo, telefono, email, fecha_registro';
 const ORDENES_LISTA = { nombre: 'c.nombre_completo COLLATE NOCASE ASC', reciente: 'ultima_visita DESC' };
 
-const buscarPorTelefono = (telefono) =>
-  db
-    .prepare(
-      `SELECT c.id, c.nombre_completo, c.telefono, c.email, c.fecha_registro,
-              (SELECT COUNT(*) FROM ordenes o JOIN dispositivos d ON d.id = o.dispositivo_id WHERE d.cliente_id = c.id) AS num_ordenes
-         FROM clientes c WHERE c.telefono = ?`,
-    )
-    .get(telefono);
+const buscarPorTelefono = (telefono) => db.prepare(`SELECT ${COLUMNAS} FROM clientes WHERE telefono = ?`).get(telefono);
 
 /**
  * GET /api/clientes?telefono=3312345678 → un cliente (para reutilizarlo al recibir un equipo)

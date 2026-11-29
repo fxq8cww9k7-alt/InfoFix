@@ -1,23 +1,82 @@
 /**
  * @file PublicVerifyPage.jsx
- * @description Página pública de verificación de autenticidad del certificado digital y garantía (P16 / RF-12, RF-15).
+ * @description Página pública de verificación de autenticidad del certificado digital y garantía post-servicio.
+ * @task T24 (RF-12, RF-15)
  * @author Yahúm Adair Hernández Martínez
  */
 
 import { useState, useEffect } from 'react';
-import { useParams } from 'react-router-dom';
+import { useParams, Link } from 'react-router-dom';
 import { publicApi } from '../api/client';
 import {
   ShieldCheck,
+  ShieldAlert,
   AlertCircle,
-  Check,
-  Wrench,
-  Clock,
+  Layers,
+  Award,
+  Printer,
   Image as ImageIcon,
-  X,
-  Search,
+  History,
 } from 'lucide-react';
 
+/**
+ * Enmascara el IMEI o número de serie dejando visibles solo los últimos 4 caracteres (RF-12 / LFPDPPP).
+ *
+ * @param {string|null|undefined} valor Identificador del equipo.
+ * @returns {string} Identificador enmascarado o 'N/A'.
+ */
+function formatearIdentificadorPublico(valor) {
+  if (!valor) return 'N/A';
+  const str = String(valor);
+  if (str.includes('*')) return str;
+  if (str.length <= 4) return str;
+  return '*'.repeat(str.length - 4) + str.slice(-4);
+}
+
+/**
+ * Normaliza la lista de evidencias (en formato arreglo o agrupado por antes/despues) con URLs limpias.
+ *
+ * @param {Object|Array|undefined} evidencias Evidencias recibidas desde /api/verificar/:token.
+ * @returns {Array<{url: string, etapa: string}>} Arreglo uniforme de fotos con su etiqueta de etapa.
+ */
+function normalizarEvidencias(evidencias) {
+  if (!evidencias) return [];
+
+  const listaCruda = Array.isArray(evidencias)
+    ? evidencias
+    : [
+        ...(evidencias.antes || []).map((e) =>
+          typeof e === 'string' ? { ruta: e, etapa: 'Antes' } : { ...e, etapa: 'Antes' }
+        ),
+        ...(evidencias.despues || []).map((e) =>
+          typeof e === 'string' ? { ruta: e, etapa: 'Después' } : { ...e, etapa: 'Después' }
+        ),
+      ];
+
+  return listaCruda
+    .map((ev, idx) => {
+      const ruta = typeof ev === 'string' ? ev : ev.url || ev.ruta || ev.archivo || '';
+      if (!ruta) return null;
+      const url = ruta.startsWith('/') || ruta.startsWith('http') ? ruta : `/uploads/${ruta}`;
+      const etapaCruda = typeof ev === 'object' ? ev.etapa || ev.tipo : '';
+      const etapa =
+        etapaCruda === 'antes' || etapaCruda === 'Antes'
+          ? 'Antes'
+          : etapaCruda === 'despues' || etapaCruda === 'Después'
+            ? 'Después'
+            : idx === 0
+              ? 'Antes'
+              : 'Después';
+      return { url, etapa };
+    })
+    .filter(Boolean);
+}
+
+/**
+ * Vista pública de verificación del certificado digital y vigencia de garantía (RF-12 y RF-15).
+ *
+ * @returns {JSX.Element} Certificado verificable con historial de reparaciones, refacciones y evidencias.
+ */
 export default function PublicVerifyPage() {
   const { token } = useParams();
   const [data, setData] = useState(null);
@@ -26,354 +85,288 @@ export default function PublicVerifyPage() {
 
   useEffect(() => {
     if (!token) return;
-    let cancelado = false;
+    setLoading(true);
     publicApi
       .verificarCertificado(token)
-      .then((res) => {
-        if (!cancelado) {
-          setData(res.certificado);
-          setError(null);
-        }
-      })
-      .catch((err) => {
-        if (!cancelado) setError(err.message);
-      })
-      .finally(() => {
-        if (!cancelado) setLoading(false);
-      });
-    return () => {
-      cancelado = true;
-    };
+      .then((res) => setData(res.certificado))
+      .catch((err) => setError(err.message))
+      .finally(() => setLoading(false));
   }, [token]);
-
-  const resolverUrlFoto = (ev) => {
-    const raw = typeof ev === 'string' ? ev : ev?.url || ev?.archivo || '';
-    if (!raw) return '';
-    return raw.startsWith('/') || raw.startsWith('http') ? raw : `/uploads/${raw}`;
-  };
-
-  const formatearFechaCorta = (fechaStr) => {
-    if (!fechaStr) return '—';
-    return new Date(fechaStr).toLocaleDateString('es-MX', {
-      day: '2-digit',
-      month: 'short',
-      year: 'numeric',
-    });
-  };
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-[#F4F7FB] text-slate-600 flex flex-col justify-center items-center p-6 font-sans">
-        <div className="w-9 h-9 border-2 border-[#1F8A5B]/20 border-t-[#1F8A5B] rounded-full animate-spin mb-3" />
-        <p className="text-xs font-mono text-slate-500">Verificando autenticidad del certificado...</p>
+      <div className="min-h-screen bg-[#F4F7FB] text-[#0B0D12] flex flex-col justify-center items-center p-6 font-sans">
+        <div className="w-9 h-9 border-2 border-emerald-600/20 border-t-emerald-600 rounded-full animate-spin mb-4" />
+        <p className="text-xs font-mono tracking-wider text-slate-500 uppercase">
+          Verificando autenticidad del certificado...
+        </p>
       </div>
     );
   }
 
   if (error || !data) {
     return (
-      <div className="min-h-screen bg-[#F4F7FB] text-[#0B0D12] flex flex-col font-sans">
-        <header className="bg-[#0D1B3E] text-white px-5 py-3.5">
-          <div className="max-w-md mx-auto flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <div className="w-7 h-7 rounded-lg bg-[#24529F] flex items-center justify-center">
-                <Wrench className="w-4 h-4 text-white" />
-              </div>
-              <span className="font-bold text-sm tracking-tight">InfoFIX</span>
-            </div>
-            <span className="text-[11px] text-slate-300">Verificación pública</span>
+      <div className="min-h-screen bg-[#F4F7FB] text-[#0B0D12] flex flex-col justify-center items-center p-6 font-sans">
+        <div className="max-w-md w-full bg-white border border-slate-200 rounded-2xl p-8 text-center shadow-sm">
+          <div className="w-12 h-12 rounded-full bg-rose-50 border border-rose-200 flex items-center justify-center text-rose-600 mx-auto mb-4">
+            <AlertCircle className="w-6 h-6" />
           </div>
-        </header>
-
-        <main className="flex-1 flex items-center justify-center p-5">
-          <div className="max-w-md w-full bg-white border border-slate-200 rounded-2xl p-8 text-center shadow-xs space-y-4">
-            <div className="w-12 h-12 rounded-full bg-[#FDECEC] border border-[#F8B4B4] text-[#C53030] flex items-center justify-center mx-auto">
-              <X className="w-6 h-6" />
-            </div>
-
-            <div>
-              <h1 className="text-lg font-bold text-[#0B0D12]">Certificado no encontrado</h1>
-              <p className="text-xs text-[#5A6578] mt-1.5 leading-relaxed">
-                Verifica que el enlace o código QR corresponda a un certificado emitido por el taller.
-              </p>
-            </div>
-
-            <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-[11px] font-mono text-slate-500 truncate">
-              {window.location.href}
-            </div>
-
-            <p className="text-[11px] text-slate-400 pt-2">
-              Si crees que es un error, comunícate con el taller que reparó tu equipo.
-            </p>
-          </div>
-        </main>
+          <h2 className="text-lg font-bold text-[#0B0D12] mb-2">Certificado no encontrado</h2>
+          <p className="text-xs text-slate-500 leading-relaxed mb-6">
+            {error ||
+              'Certificado no encontrado. Verifique que el enlace o código QR corresponda a un certificado emitido por el taller.'}
+          </p>
+          <Link
+            to="/"
+            className="inline-flex items-center justify-center px-4 py-2 rounded-xl bg-[#0D1B3E] hover:bg-[#12284A] text-xs font-semibold text-white transition-colors"
+          >
+            Volver al inicio
+          </Link>
+        </div>
       </div>
     );
   }
 
   const {
     folio,
+    token: certToken,
+    fecha_emision,
     dispositivo,
     fecha_recepcion,
     fecha_entrega,
     falla_reportada,
     refacciones,
-    linea_tiempo,
     garantia,
     evidencias,
-    historial,
-    taller,
+    total_reparaciones_equipo,
   } = data;
 
-  const garantiaVigente = garantia?.estado === 'Vigente';
-  const totalReparaciones = historial?.reparaciones_certificadas || 1;
-  const fotosAntes = Array.isArray(evidencias?.antes) ? evidencias.antes : [];
-  const fotosDespues = Array.isArray(evidencias?.despues) ? evidencias.despues : [];
+  const garantiaVigente = garantia?.vigente ?? garantia?.estado === 'Vigente';
+  const fechaVencimiento = garantia?.fecha_fin || garantia?.fin;
+  const totalReparaciones =
+    total_reparaciones_equipo ?? data.historial?.reparaciones_certificadas ?? 1;
+  const fotosNormalizadas = normalizarEvidencias(evidencias);
 
   return (
-    <div className="min-h-screen bg-[#F4F7FB] text-[#0B0D12] pb-12 font-sans">
-      {/* Cabecera Navy institucional */}
-      <header className="bg-[#0D1B3E] text-white px-5 py-3.5 sticky top-0 z-30 shadow-sm">
-        <div className="max-w-md mx-auto flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <div className="w-7 h-7 rounded-lg bg-[#24529F] flex items-center justify-center">
-              <Wrench className="w-4 h-4 text-white" />
+    <div className="min-h-screen bg-[#F4F7FB] text-[#0B0D12] pb-16 font-sans print:bg-white print:pb-0">
+      {/* Barra superior pública */}
+      <header className="bg-[#0D1B3E] text-white sticky top-0 z-30 px-6 py-4 shadow-sm print:hidden">
+        <div className="max-w-3xl mx-auto flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-xl bg-emerald-600 flex items-center justify-center text-white shadow-sm">
+              <Award className="w-4 h-4" />
             </div>
-            <span className="font-bold text-sm tracking-tight">InfoFIX</span>
+            <div>
+              <span className="font-bold text-sm text-white tracking-tight block leading-none">
+                InfoFIX
+              </span>
+              <span className="text-[10px] text-slate-300 font-mono uppercase tracking-wider">
+                Certificado digital
+              </span>
+            </div>
           </div>
-          <span className="text-[11px] text-slate-300">Verificación pública</span>
+          <button
+            type="button"
+            onClick={() => window.print()}
+            className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-semibold transition-colors cursor-pointer"
+          >
+            <Printer className="w-3.5 h-3.5" />
+            Imprimir
+          </button>
         </div>
       </header>
 
-      <main className="max-w-md mx-auto px-4 pt-5 space-y-4">
-        {/* Tarjeta 1: Certificado auténtico */}
-        <section className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs space-y-4">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-full bg-[#E3F4EC] text-[#1F8A5B] flex items-center justify-center shrink-0">
-              <Check className="w-5 h-5 stroke-[2.5]" />
-            </div>
+      <main className="max-w-3xl mx-auto px-4 pt-6 space-y-6">
+        <div className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 shadow-sm print:border-slate-300 print:shadow-none">
+          {/* Cabecera del certificado */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-6 border-b border-slate-200">
             <div>
-              <h1 className="text-sm font-bold text-[#0B0D12]">Certificado auténtico</h1>
-              <p className="text-[11px] text-slate-500">La información no ha sido modificada.</p>
-            </div>
-          </div>
-
-          <div className="border-t border-slate-100 pt-3 space-y-2 text-xs">
-            <div className="flex justify-between">
-              <span className="text-slate-500">Folio</span>
-              <strong className="font-mono text-[#0B0D12]">{folio}</strong>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-slate-500">Equipo</span>
-              <strong className="text-[#0B0D12]">
-                {dispositivo?.marca} {dispositivo?.modelo}
-              </strong>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-slate-500">IMEI / Serie</span>
-              <strong className="font-mono text-[#0B0D12]">{dispositivo?.imei_o_serie}</strong>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-slate-500">Recepción</span>
-              <span className="font-medium text-slate-800">{formatearFechaCorta(fecha_recepcion)}</span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-slate-500">Entrega</span>
-              <span className="font-medium text-slate-800">{formatearFechaCorta(fecha_entrega)}</span>
-            </div>
-          </div>
-        </section>
-
-        {/* Tarjeta 2: Garantía */}
-        <section className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs space-y-3">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2 text-xs font-bold text-[#0B0D12]">
-              {garantiaVigente ? (
-                <ShieldCheck className="w-4 h-4 text-[#1F8A5B]" />
-              ) : (
-                <AlertCircle className="w-4 h-4 text-[#C53030]" />
-              )}
-              <span>Garantía</span>
-            </div>
-            <span
-              className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
-                garantiaVigente
-                  ? 'bg-[#E3F4EC] text-[#1F8A5B]'
-                  : 'bg-[#FDECEC] text-[#C53030]'
-              }`}
-            >
-              <span className="w-1.5 h-1.5 rounded-full bg-current" />
-              {garantia?.estado || 'Vencida'}
-            </span>
-          </div>
-
-          <div className="flex items-baseline justify-between gap-2 text-xs">
-            <strong className="text-[#0B0D12]">
-              {garantiaVigente
-                ? `Quedan ${garantia?.dias_restantes ?? 0} de ${garantia?.dias ?? 0} días`
-                : `Venció el ${formatearFechaCorta(garantia?.fin)}`}
-            </strong>
-            <span className="text-[11px] text-slate-400">
-              {garantiaVigente
-                ? `hasta ${formatearFechaCorta(garantia?.fin)}`
-                : `${garantia?.dias ?? 0} días`}
-            </span>
-          </div>
-
-          {garantiaVigente ? (
-            garantia?.terminos && (
-              <div className="p-3 rounded-xl bg-slate-50 border border-slate-100 text-[11px] text-slate-600 leading-relaxed">
-                {garantia.terminos}
+              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-mono font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 mb-2.5">
+                <ShieldCheck className="w-3.5 h-3.5" />
+                CERTIFICADO AUTÉNTICO VERIFICADO
               </div>
-            )
-          ) : (
-            <div className="p-3 rounded-xl bg-slate-50 border border-slate-100 text-[11px] text-slate-500">
-              El certificado sigue siendo válido como comprobante del servicio.
+              <h1 className="text-xl sm:text-2xl font-bold text-[#0B0D12] tracking-tight">
+                Garantía y Trazabilidad de Servicio
+              </h1>
+              <p className="text-xs text-slate-500 font-mono mt-1">
+                Folio Oficial: <span className="text-[#24529F] font-bold">{folio}</span>
+              </p>
             </div>
-          )}
-        </section>
 
-        {/* Tarjeta 3: Trabajo realizado */}
-        <section className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs space-y-3">
-          <div className="flex items-center gap-2 text-xs font-bold text-[#0B0D12]">
-            <Wrench className="w-4 h-4 text-[#24529F]" />
-            <span>Trabajo realizado</span>
+            <div className="text-left sm:text-right font-mono">
+              <span className="text-[10px] text-slate-400 block uppercase">Emitido el</span>
+              <span className="text-xs text-[#0B0D12] font-semibold">
+                {fecha_emision
+                  ? new Date(fecha_emision).toLocaleDateString('es-MX', {
+                      day: '2-digit',
+                      month: 'long',
+                      year: 'numeric',
+                    })
+                  : 'Fecha registrada'}
+              </span>
+            </div>
           </div>
 
-          <div className="space-y-3 text-xs">
-            <div className="flex items-start gap-2.5">
-              <div className="w-5 h-5 rounded-full bg-slate-100 text-slate-600 flex items-center justify-center shrink-0 mt-0.5">
-                <Clock className="w-3 h-3" />
-              </div>
-              <div>
-                <p className="font-bold text-[#0B0D12]">
-                  Falla reportada{' '}
-                  <span className="font-normal font-mono text-[10px] text-slate-400">
-                    {formatearFechaCorta(fecha_recepcion)}
-                  </span>
-                </p>
-                <p className="text-slate-600 text-[11px] mt-0.5">{falla_reportada}</p>
-              </div>
-            </div>
-
-            {linea_tiempo &&
-              linea_tiempo.map((h, i) => (
-                <div key={i} className="flex items-start gap-2.5">
-                  <div className="w-5 h-5 rounded-full bg-blue-50 text-[#24529F] flex items-center justify-center shrink-0 mt-0.5">
-                    {h.estado === 'Entregado' ? (
-                      <Check className="w-3 h-3 text-emerald-600" />
-                    ) : h.estado === 'Diagnóstico' ? (
-                      <Search className="w-3 h-3" />
-                    ) : (
-                      <Wrench className="w-3 h-3" />
-                    )}
-                  </div>
-                  <div className="flex items-center justify-between flex-1">
-                    <span className="font-bold text-[#0B0D12]">{h.estado}</span>
-                    <span className="font-mono text-[10px] text-slate-400">
-                      {formatearFechaCorta(h.fecha)}
-                    </span>
-                  </div>
-                </div>
-              ))}
-
-            {refacciones && refacciones.length > 0 && (
-              <div className="pt-2 border-t border-slate-100 space-y-1.5">
-                <span className="text-[10px] font-mono uppercase text-slate-400 font-bold block">
-                  Refacciones instaladas
+          {/* Estado de la Garantía */}
+          <div
+            className={`mt-6 p-4 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+              garantiaVigente
+                ? 'bg-emerald-50/70 border-emerald-200'
+                : 'bg-slate-50 border-slate-200'
+            }`}
+          >
+            <div>
+              <span className="text-[10px] font-mono uppercase text-slate-500 block">
+                Estatus de garantía legal
+              </span>
+              <div className="flex items-center gap-2 mt-1">
+                {garantiaVigente ? (
+                  <ShieldCheck className="w-4 h-4 text-emerald-600" />
+                ) : (
+                  <ShieldAlert className="w-4 h-4 text-slate-500" />
+                )}
+                <span
+                  className={`text-sm font-bold ${
+                    garantiaVigente ? 'text-emerald-800' : 'text-slate-700'
+                  }`}
+                >
+                  {garantiaVigente ? 'GARANTÍA VIGENTE' : 'GARANTÍA VENCIDA'}
                 </span>
+              </div>
+            </div>
+            <div className="text-left sm:text-right text-xs font-mono text-slate-600">
+              <span className="font-semibold text-[#0B0D12]">{garantia?.dias || 0} días de cobertura</span>
+              {fechaVencimiento && (
+                <span className="block text-[11px] text-slate-500">
+                  Vence: {new Date(fechaVencimiento).toLocaleDateString('es-MX')}
+                </span>
+              )}
+            </div>
+          </div>
+
+          {/* Datos del equipo y falla */}
+          <div className="mt-6 grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="p-4 rounded-xl bg-slate-50 border border-slate-200/80">
+              <span className="text-[10px] font-mono uppercase text-slate-400 block mb-1">
+                Dispositivo certificado
+              </span>
+              <div className="text-sm font-bold text-[#0B0D12]">
+                {dispositivo?.marca} {dispositivo?.modelo}
+              </div>
+              <div className="text-xs text-slate-500 mt-1 space-y-0.5">
+                <span className="block capitalize">Tipo: {dispositivo?.tipo || 'Equipo'}</span>
+                <span className="block font-mono text-slate-700">
+                  IMEI/Serie: {formatearIdentificadorPublico(dispositivo?.imei_o_serie)}
+                </span>
+              </div>
+            </div>
+
+            <div className="p-4 rounded-xl bg-slate-50 border border-slate-200/80">
+              <span className="text-[10px] font-mono uppercase text-slate-400 block mb-1">
+                Falla reportada en recepción
+              </span>
+              <p className="text-xs text-slate-700 leading-relaxed">{falla_reportada || '—'}</p>
+              {(fecha_recepcion || fecha_entrega) && (
+                <div className="mt-2.5 pt-2 border-t border-slate-200 text-[10px] font-mono text-slate-500 flex justify-between">
+                  {fecha_recepcion && (
+                    <span>Ingreso: {new Date(fecha_recepcion).toLocaleDateString('es-MX')}</span>
+                  )}
+                  {fecha_entrega && (
+                    <span>Entrega: {new Date(fecha_entrega).toLocaleDateString('es-MX')}</span>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Historial acumulado del dispositivo (RF-15) */}
+          <div className="mt-4 p-3.5 rounded-xl bg-blue-50/60 border border-blue-100 flex items-center gap-2.5 text-xs text-slate-700">
+            <History className="w-4 h-4 text-[#24529F] shrink-0" />
+            <span>
+              {totalReparaciones > 1
+                ? `Este dispositivo acumula ${totalReparaciones} reparaciones certificadas registradas en el taller.`
+                : 'Primera reparación certificada registrada para este equipo.'}
+            </span>
+          </div>
+
+          {/* Refacciones sustituidas (RF-08) */}
+          {refacciones && refacciones.length > 0 && (
+            <div className="mt-6 pt-6 border-t border-slate-200">
+              <h3 className="text-xs font-mono uppercase font-bold text-slate-400 mb-3 flex items-center gap-2">
+                <Layers className="w-3.5 h-3.5 text-[#24529F]" />
+                Refacciones y Componentes Sustituidos
+              </h3>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 {refacciones.map((ref, idx) => (
                   <div
                     key={idx}
-                    className="flex items-center justify-between px-3 py-2 rounded-xl bg-slate-50 border border-slate-100 text-[11px]"
+                    className="p-3 rounded-xl bg-slate-50 border border-slate-200/80 text-xs flex justify-between items-center gap-2"
                   >
-                    <span className="font-medium text-slate-800">{ref.nombre}</span>
-                    <span className="font-mono text-slate-500 capitalize">{ref.tipo}</span>
+                    <span className="font-semibold text-slate-800">{ref.nombre}</span>
+                    <span className="text-[10px] font-mono px-2 py-0.5 rounded-md bg-blue-50 text-[#24529F] border border-blue-200 capitalize shrink-0">
+                      {ref.tipo}
+                    </span>
                   </div>
                 ))}
               </div>
-            )}
-          </div>
-        </section>
-
-        {/* Tarjeta 4: Evidencia fotográfica */}
-        {(fotosAntes.length > 0 || fotosDespues.length > 0) && (
-          <section className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs space-y-3">
-            <div className="flex items-center gap-2 text-xs font-bold text-[#0B0D12]">
-              <ImageIcon className="w-4 h-4 text-[#24529F]" />
-              <span>Evidencia fotográfica</span>
             </div>
+          )}
 
-            <div className="grid grid-cols-2 gap-3">
-              {fotosAntes.map((ev, idx) => {
-                const src = resolverUrlFoto(ev);
-                return (
+          {/* Evidencias fotográficas antes / después (RF-07 / RF-12) */}
+          {fotosNormalizadas.length > 0 && (
+            <div className="mt-6 pt-6 border-t border-slate-200 print:hidden">
+              <h3 className="text-xs font-mono uppercase font-bold text-slate-400 mb-3 flex items-center gap-2">
+                <ImageIcon className="w-3.5 h-3.5 text-[#24529F]" />
+                Evidencia Fotográfica del Servicio (Antes y Después)
+              </h3>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                {fotosNormalizadas.map((ev, idx) => (
                   <a
-                    key={`a-${idx}`}
-                    href={src}
+                    key={idx}
+                    href={ev.url}
                     target="_blank"
                     rel="noreferrer"
-                    className="aspect-square rounded-xl overflow-hidden border border-slate-200 bg-slate-100 relative block group"
+                    className="aspect-square rounded-xl overflow-hidden border border-slate-200 bg-slate-100 group relative block"
                   >
                     <img
-                      src={src}
-                      alt={`Antes ${idx + 1}`}
+                      src={ev.url}
+                      alt={`Evidencia ${ev.etapa} ${idx + 1}`}
                       className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                     />
-                    <span className="absolute top-2 left-2 px-1.5 py-0.5 rounded text-[8px] font-mono font-bold bg-[#0D1B3E] text-white">
-                      ANTES
+                    <span className="absolute bottom-1.5 right-1.5 text-[9px] font-mono uppercase bg-[#0D1B3E]/85 px-2 py-0.5 rounded-md text-white">
+                      {ev.etapa}
                     </span>
                   </a>
-                );
-              })}
-
-              {fotosDespues.map((ev, idx) => {
-                const src = resolverUrlFoto(ev);
-                return (
-                  <a
-                    key={`d-${idx}`}
-                    href={src}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="aspect-square rounded-xl overflow-hidden border border-slate-200 bg-slate-100 relative block group"
-                  >
-                    <img
-                      src={src}
-                      alt={`Después ${idx + 1}`}
-                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                    />
-                    <span className="absolute top-2 left-2 px-1.5 py-0.5 rounded text-[8px] font-mono font-bold bg-[#1F8A5B] text-white">
-                      DESPUÉS
-                    </span>
-                  </a>
-                );
-              })}
+                ))}
+              </div>
             </div>
-          </section>
-        )}
+          )}
 
-        {/* Tarjeta 5: Historial acumulado de reparaciones certificadas */}
-        {totalReparaciones > 1 ? (
-          <div className="bg-[#0D1B3E] text-white rounded-2xl p-4 flex items-center gap-3.5 shadow-sm">
-            <span className="text-2xl font-black font-mono shrink-0">{totalReparaciones}</span>
-            <p className="text-xs text-slate-200 leading-snug">
-              reparaciones certificadas registradas en el taller para este equipo
-            </p>
-          </div>
-        ) : (
-          <div className="bg-white border border-slate-200 rounded-2xl p-4 flex items-center gap-3 text-xs text-slate-600 shadow-xs">
-            <Clock className="w-4 h-4 text-[#24529F] shrink-0" />
-            <span>Primera reparación certificada registrada para este equipo.</span>
-          </div>
-        )}
+          {/* Términos de Garantía */}
+          {garantia?.terminos && (
+            <div className="mt-6 pt-6 border-t border-slate-200">
+              <h3 className="text-xs font-mono uppercase font-bold text-slate-400 mb-2">
+                Términos y Condiciones de la Garantía
+              </h3>
+              <p className="text-xs text-slate-600 leading-relaxed bg-slate-50 p-3.5 rounded-xl border border-slate-200/80">
+                {garantia.terminos}
+              </p>
+            </div>
+          )}
 
-        {/* Pie de privacidad */}
-        <p className="text-center text-[10px] text-slate-400 leading-relaxed pt-1">
-          Por privacidad no mostramos datos personales del cliente.
-          {taller?.nombre && taller.nombre !== 'InfoFIX'
-            ? ` · Certificado emitido por ${taller.nombre} con InfoFIX.`
-            : ' · Certificado emitido con InfoFIX.'}
-        </p>
+          {/* Sello UUID */}
+          <div className="mt-8 pt-4 border-t border-slate-200 flex flex-col sm:flex-row justify-between items-center gap-2 text-[10px] font-mono text-slate-400">
+            <span>Sello digital UUID: {certToken}</span>
+            <span>NOM-174-SCFI-2007 • InfoFIX CUCEI</span>
+          </div>
+        </div>
+
+        {/* Leyenda legal LFPC (Otros requisitos – Legales) */}
+        <footer className="pt-2 text-[11px] text-slate-500 leading-relaxed text-center px-2">
+          InfoFIX documenta exclusivamente el historial técnico y los términos de garantía registrados por el taller.
+          La responsabilidad legal de hacer válida la garantía conforme a la Ley Federal de Protección al Consumidor (LFPC)
+          corresponde únicamente al taller emisor.
+        </footer>
       </main>
     </div>
   );

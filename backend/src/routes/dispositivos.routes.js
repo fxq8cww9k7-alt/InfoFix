@@ -1,6 +1,7 @@
 /**
  * @file dispositivos.routes.js
  * @description Registro, lista, edición e historial de dispositivos por IMEI/serie.
+ * @task T10 (RF-03, RF-15; pantallas P6, P19, P20)
  * @author María Fernanda González Rodríguez
  */
 const express = require('express');
@@ -118,6 +119,14 @@ router.patch('/:id', (req, res) => {
   }
 
   const body = req.body || {};
+  let clienteId = actual.cliente_id;
+  if (body.cliente_id !== undefined && body.cliente_id !== actual.cliente_id) {
+    clienteId = idValido(body.cliente_id);
+    if (!db.prepare('SELECT 1 FROM clientes WHERE id = ?').get(clienteId)) {
+      throw new HttpError(404, 'El cliente indicado no existe');
+    }
+  }
+
   const nuevo = {
     tipo: body.tipo === undefined ? actual.tipo : texto(body.tipo),
     marca: body.marca === undefined ? actual.marca : texto(body.marca),
@@ -142,9 +151,40 @@ router.patch('/:id', (req, res) => {
   }
 
   db.prepare(
-    `UPDATE dispositivos SET tipo = ?, marca = ?, modelo = ?, color = ?, imei_o_serie = ?, contrasena_equipo = ?
+    `UPDATE dispositivos SET cliente_id = ?, tipo = ?, marca = ?, modelo = ?, color = ?, imei_o_serie = ?, contrasena_equipo = ?
       WHERE id = ?`,
-  ).run(nuevo.tipo, nuevo.marca, nuevo.modelo, nuevo.color, nuevo.imei_o_serie, nuevo.contrasena_equipo, actual.id);
+  ).run(clienteId, nuevo.tipo, nuevo.marca, nuevo.modelo, nuevo.color, nuevo.imei_o_serie, nuevo.contrasena_equipo, actual.id);
+  res.json({ dispositivo: obtener(actual.id) });
+});
+
+/**
+ * Reasigna el propietario (`cliente_id`) de un dispositivo existente para permitir nuevas órdenes
+ * con un cliente distinto (incluso si el equipo ya tuvo certificados previos), siempre que no
+ * tenga una orden activa en curso.
+ */
+router.patch('/:id/cliente', (req, res) => {
+  const actual = obtener(idValido(req.params.id));
+  if (!actual) throw new HttpError(404, 'Dispositivo no encontrado');
+
+  const clienteId = idValido(req.body?.cliente_id);
+  if (!db.prepare('SELECT 1 FROM clientes WHERE id = ?').get(clienteId)) {
+    throw new HttpError(404, 'El cliente indicado no existe');
+  }
+
+  if (clienteId !== actual.cliente_id) {
+    const activa = db
+      .prepare("SELECT folio FROM ordenes WHERE dispositivo_id = ? AND estado <> 'Entregado'")
+      .get(actual.id);
+    if (activa) {
+      throw new HttpError(
+        409,
+        `El dispositivo tiene una orden activa en proceso (Folio: ${activa.folio}) y no puede cambiar de cliente`,
+        { folio: activa.folio },
+      );
+    }
+    db.prepare('UPDATE dispositivos SET cliente_id = ? WHERE id = ?').run(clienteId, actual.id);
+  }
+
   res.json({ dispositivo: obtener(actual.id) });
 });
 

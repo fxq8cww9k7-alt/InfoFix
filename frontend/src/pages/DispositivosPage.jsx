@@ -1,6 +1,7 @@
 /**
  * @file DispositivosPage.jsx
  * @description Catálogo de dispositivos multiequipo con filtros por tipo y consulta de historial certificado.
+ * @task T10 (RF-03, RF-15)
  * @author Yahúm Adair Hernández Martínez
  */
 
@@ -20,6 +21,7 @@ import {
   X,
   Layers,
   ShieldCheck,
+  ArrowLeft,
 } from 'lucide-react';
 
 const TIPOS = [
@@ -146,8 +148,17 @@ export default function DispositivosPage() {
       <div className="flex-1 flex flex-col min-w-0">
         {/* Barra superior */}
         <header className="bg-white border-b border-slate-200 px-6 lg:px-8 py-3.5 flex items-center justify-between gap-4 shadow-sm sticky top-0 z-20">
-          <div className="text-xs font-medium text-slate-500">
-            Registros / <span className="text-[#0B0D12] font-semibold">Dispositivos</span>
+          <div className="flex items-center gap-2.5 text-xs font-medium text-slate-500">
+            <Link
+              to="/dashboard"
+              className="lg:hidden p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 transition-colors"
+              title="Volver al inicio"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+            </Link>
+            <span>
+              Registros / <span className="text-[#0B0D12] font-semibold">Dispositivos</span>
+            </span>
           </div>
 
           <form
@@ -254,8 +265,8 @@ export default function DispositivosPage() {
                                   <p className="font-semibold text-slate-900">
                                     {d.marca} {d.modelo}
                                   </p>
-                                  <p className="text-[11px] text-slate-400 capitalize">
-                                    {d.tipo}
+                                  <p className="text-[11px] text-slate-400">
+                                    {formatearTipoDispositivo(d.tipo)}
                                     {d.color ? ` · ${d.color}` : ''}
                                   </p>
                                 </div>
