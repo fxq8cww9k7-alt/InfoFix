@@ -14,8 +14,12 @@ const { HttpError } = require('../utils/errores');
 const { enviarCorreo } = require('../utils/correo');
 const { validar, reglas, texto } = require('../middleware/validar');
 const { requiereSesion } = require('../middleware/auth');
+const { limitarIntentos } = require('../middleware/limite');
 
 const router = express.Router();
+
+// Cada ruta pública lleva su propio conteo de intentos fallidos por IP (fuerza bruta)
+const limite = () => limitarIntentos(config.limiteIntentos);
 
 const MSG_ENLACE_CADUCADO = 'Enlace caducado o no válido. Solicita uno nuevo para restablecer tu contraseña';
 
@@ -71,6 +75,7 @@ async function autenticarUsuario(email, password) {
 
 router.post(
   '/login',
+  limite(),
   validar({
     email: [reglas.requerido('El correo es obligatorio'), reglas.email('El correo no tiene un formato válido')],
     password: [reglas.requerido('La contraseña es obligatoria')],
@@ -83,6 +88,7 @@ router.post(
 // P2: alta pública de personal; requiere el código del taller (CODIGO_TALLER en .env)
 router.post(
   '/registro',
+  limite(),
   validar({
     nombre: [reglas.requerido('El nombre completo es obligatorio')],
     email: [reglas.requerido('El correo es obligatorio'), reglas.email('El correo no tiene un formato válido')],
@@ -117,6 +123,7 @@ router.post(
 // P3 paso 1: envía el enlace por correo. Siempre responde igual para no revelar qué correos existen
 router.post(
   '/recuperar',
+  limite(),
   validar({
     email: [reglas.requerido('El correo es obligatorio'), reglas.email('El correo no tiene un formato válido')],
   }),
@@ -157,6 +164,7 @@ router.post(
 // P3 paso 2: guarda la nueva contraseña y cierra las sesiones abiertas en otros equipos
 router.post(
   '/restablecer',
+  limite(),
   validar({
     token: [reglas.requerido(MSG_ENLACE_CADUCADO)],
     password: [reglas.password()],
