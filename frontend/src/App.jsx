@@ -8,6 +8,7 @@
 import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import AuthPage from './pages/AuthPage';
+import RestablecerPasswordPage from './pages/RestablecerPasswordPage';
 import DashboardPage from './pages/DashboardPage';
 import OrdenesPage from './pages/OrdenesPage';
 import NuevaOrdenPage from './pages/NuevaOrdenPage';
@@ -72,6 +73,7 @@ export default function App() {
 
           {/* Autenticación de Personal del Taller */}
           <Route path="/login" element={<AuthPage />} />
+          <Route path="/restablecer" element={<RestablecerPasswordPage />} />
 
           {/* Panel Privado del Taller */}
           <Route
