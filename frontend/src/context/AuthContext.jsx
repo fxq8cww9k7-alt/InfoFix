@@ -52,9 +52,11 @@ export function AuthProvider({ children }) {
 
   const registro = async (datos) => {
     const res = await authApi.registro(datos);
-    authStorage.setToken(res.token, true);
-    authStorage.setUser(res.usuario, true);
-    setUser(res.usuario);
+    if (res.token) {
+      authStorage.setToken(res.token, true);
+      authStorage.setUser(res.usuario, true);
+      setUser(res.usuario);
+    }
     return res.usuario;
   };
 

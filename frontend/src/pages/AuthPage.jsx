@@ -487,10 +487,18 @@ export default function AuthPage() {
 
               <button
                 type="button"
-                onClick={() => navigate('/dashboard')}
-                className="w-full border border-slate-300 hover:bg-slate-50 text-[#0B0D12] font-semibold py-2.5 rounded-xl text-sm transition-all cursor-pointer"
+                onClick={() => {
+                  setFormData((prev) => ({
+                    ...prev,
+                    password: '',
+                    confirmar_password: '',
+                    codigo_taller: '',
+                  }));
+                  cambiarModo('login');
+                }}
+                className="w-full bg-[#0D1B3E] hover:bg-[#12284A] text-white font-semibold py-3 rounded-xl text-sm transition-all shadow-sm cursor-pointer"
               >
-                Ir al panel / Volver a iniciar sesión
+                Iniciar sesión
               </button>
             </div>
           )}
