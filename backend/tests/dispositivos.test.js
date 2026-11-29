@@ -216,3 +216,18 @@ test('el expediente (P7) y la nota de servicio (P12) siguen con el IMEI completo
   assert.equal(nota.status, 200);
   assert.equal(nota.body.orden.dispositivo.imei_o_serie, IMEI_FINAL);
 });
+
+test('se puede reasignar el propietario del equipo a otro cliente sin orden activa aunque tenga certificado', async () => {
+  const nuevoCliente = await request(app)
+    .post('/api/clientes')
+    .set(auth())
+    .send({ nombre_completo: 'Luis Pérez', telefono: '3398765432', aviso_privacidad: true });
+  assert.equal(nuevoCliente.status, 201);
+
+  const res = await request(app)
+    .patch(`/api/dispositivos/${dispositivoId}/cliente`)
+    .set(auth())
+    .send({ cliente_id: nuevoCliente.body.cliente.id });
+  assert.equal(res.status, 200);
+  assert.equal(res.body.dispositivo.cliente_id, nuevoCliente.body.cliente.id);
+});

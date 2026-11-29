@@ -112,7 +112,7 @@ export default function NuevaOrdenPage() {
   // Equipos previos del cliente y detección por IMEI/SN
   const [equiposCliente, setEquiposCliente] = useState([]);
   const [dispositivoExistente, setDispositivoExistente] = useState(null);
-  const [avisoDispositivoAjeno, setAvisoDispositivoAjeno] = useState(null);
+  const [duenoAnteriorDisp, setDuenoAnteriorDisp] = useState(null);
 
   const [folioEstimado, setFolioEstimado] = useState('RP-2026-0001');
   const [fotos, setFotos] = useState([]);
@@ -179,36 +179,18 @@ export default function NuevaOrdenPage() {
 
     if (!validoParaBuscar) {
       setDispositivoExistente(null);
-      setAvisoDispositivoAjeno(null);
+      setDuenoAnteriorDisp(null);
       return;
     }
 
+    let cancelado = false;
     const timer = setTimeout(() => {
       apiRequest(`/api/dispositivos?imei_o_serie=${encodeURIComponent(serie)}`)
         .then(async (data) => {
+          if (cancelado) return;
           const disp = data.dispositivo;
           if (!disp) return;
 
-          if (clienteExistente && disp.cliente_id !== clienteExistente.id) {
-            setDispositivoExistente(null);
-            setAvisoDispositivoAjeno(
-              'Este IMEI o número de serie ya está registrado a nombre de otro cliente.',
-            );
-            return;
-          }
-
-          if (!clienteExistente && disp.cliente_id) {
-            try {
-              const ficha = await apiRequest(`/api/clientes/${disp.cliente_id}`);
-              if (ficha?.cliente) {
-                await seleccionarClienteExistente(ficha.cliente);
-              }
-            } catch {
-              // Si falla la carga del dueño, continuamos autocompletando el dispositivo
-            }
-          }
-
-          setAvisoDispositivoAjeno(null);
           setDispositivoExistente(disp);
           setFormData((prev) => ({
             ...prev,
@@ -217,15 +199,30 @@ export default function NuevaOrdenPage() {
             modelo: disp.modelo || prev.modelo,
             color: disp.color || prev.color,
           }));
+
+          if (disp.cliente_id) {
+            try {
+              const ficha = await apiRequest(`/api/clientes/${disp.cliente_id}`);
+              if (!cancelado) setDuenoAnteriorDisp(ficha?.cliente || null);
+            } catch {
+              if (!cancelado) setDuenoAnteriorDisp(null);
+            }
+          } else {
+            setDuenoAnteriorDisp(null);
+          }
         })
         .catch(() => {
+          if (cancelado) return;
           setDispositivoExistente(null);
-          setAvisoDispositivoAjeno(null);
+          setDuenoAnteriorDisp(null);
         });
     }, 350);
 
-    return () => clearTimeout(timer);
-  }, [formData.imei_o_serie, formData.tipo_dispositivo, clienteExistente]);
+    return () => {
+      cancelado = true;
+      clearTimeout(timer);
+    };
+  }, [formData.imei_o_serie, formData.tipo_dispositivo]);
 
   /**
    * Selecciona un cliente existente y carga sus dispositivos registrados para reutilizarlos en un clic.
@@ -264,7 +261,6 @@ export default function NuevaOrdenPage() {
     setAvisoPrivacidad(false);
     setEquiposCliente([]);
     setEditandoTelCliente(false);
-    setDispositivoExistente(null);
     setFormData((prev) => ({
       ...prev,
       nombre_cliente: '',
@@ -311,7 +307,7 @@ export default function NuevaOrdenPage() {
    */
   const seleccionarEquipoPrevio = (eq) => {
     setDispositivoExistente(eq);
-    setAvisoDispositivoAjeno(null);
+    setDuenoAnteriorDisp(null);
     setFormData((prev) => ({
       ...prev,
       tipo_dispositivo: eq.tipo || 'otro',
@@ -327,7 +323,7 @@ export default function NuevaOrdenPage() {
     const { name, value } = e.target;
     if (['marca', 'modelo', 'imei_o_serie'].includes(name)) {
       if (dispositivoExistente) setDispositivoExistente(null);
-      if (name === 'imei_o_serie') setAvisoDispositivoAjeno(null);
+      if (name === 'imei_o_serie') setDuenoAnteriorDisp(null);
     }
     setFormData((prev) => ({ ...prev, [name]: value }));
     setError(null);
@@ -517,9 +513,14 @@ export default function NuevaOrdenPage() {
         }
       }
 
-      // 2. Resolver Dispositivo (reutiliza si ya existe por IMEI/SN)
+      // 2. Resolver Dispositivo (reutiliza si ya existe por IMEI/SN y actualiza propietario si cambió)
       let dispositivoId = dispositivoExistente?.id;
-      if (!dispositivoId) {
+      if (dispositivoId && dispositivoExistente.cliente_id !== clienteId) {
+        await apiRequest(`/api/dispositivos/${dispositivoId}/cliente`, {
+          method: 'PATCH',
+          body: { cliente_id: clienteId },
+        });
+      } else if (!dispositivoId) {
         try {
           const resDisp = await apiRequest('/api/dispositivos', {
             method: 'POST',
@@ -536,12 +537,12 @@ export default function NuevaOrdenPage() {
           dispositivoId = resDisp.dispositivo.id;
         } catch (err) {
           if (err.data?.dispositivo?.id) {
-            if (err.data.dispositivo.cliente_id === clienteId) {
-              dispositivoId = err.data.dispositivo.id;
-            } else {
-              throw new Error(
-                'Este IMEI o número de serie pertenece a otro cliente registrado. Selecciónalo como propietario o verifica el dato.',
-              );
+            dispositivoId = err.data.dispositivo.id;
+            if (err.data.dispositivo.cliente_id !== clienteId) {
+              await apiRequest(`/api/dispositivos/${dispositivoId}/cliente`, {
+                method: 'PATCH',
+                body: { cliente_id: clienteId },
+              });
             }
           } else {
             throw err;
@@ -919,12 +920,29 @@ export default function NuevaOrdenPage() {
                   </div>
                 )}
 
-                {avisoDispositivoAjeno && (
-                  <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 flex items-center gap-2.5 text-xs text-amber-800">
-                    <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
-                    <span>{avisoDispositivoAjeno}</span>
-                  </div>
-                )}
+                {dispositivoExistente &&
+                  duenoAnteriorDisp &&
+                  (!clienteExistente || clienteExistente.id !== duenoAnteriorDisp.id) && (
+                    <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-800">
+                      <div className="flex items-center gap-2.5">
+                        <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
+                        <span>
+                          Este equipo estuvo registrado con{' '}
+                          <strong>{duenoAnteriorDisp.nombre_completo}</strong> ({duenoAnteriorDisp.telefono}).{' '}
+                          {clienteExistente
+                            ? 'Al guardar la orden se asignará al cliente seleccionado arriba.'
+                            : 'Puedes registrar otro cliente arriba o cargar ese propietario.'}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => seleccionarClienteExistente(duenoAnteriorDisp)}
+                        className="px-2.5 py-1 rounded-lg bg-white border border-amber-300 text-amber-900 font-semibold hover:bg-amber-100/60 transition-colors cursor-pointer shrink-0"
+                      >
+                        Cargar ese cliente
+                      </button>
+                    </div>
+                  )}
 
                 <div className="space-y-4">
                   {/* Desplegable de Tipo de Dispositivo */}
