@@ -68,10 +68,32 @@ const config = {
   // Reglas de notificaciones automáticas (P5)
   diasOrdenDetenida: Number(process.env.DIAS_ORDEN_DETENIDA) || 3,
   diasAvisoGarantia: Number(process.env.DIAS_AVISO_GARANTIA) || 7,
+  // T26: intentos fallidos permitidos por IP en login/registro/recuperación antes de bloquear
+  limiteIntentos: {
+    maximo: Number(process.env.LIMITE_INTENTOS) || 10,
+    ventanaMs: (Number(process.env.LIMITE_MINUTOS) || 15) * 60 * 1000,
+  },
+  // T26: frontend ya compilado (npm run build). Si existe, el backend lo sirve en la misma URL
+  frontendDist: resolverRuta(process.env.FRONTEND_DIST || '../frontend/dist'),
+  // T26: detrás del proxy HTTPS del hosting o de ngrok, para leer la IP real del cliente
+  trustProxy: process.env.TRUST_PROXY === undefined ? 1 : Number(process.env.TRUST_PROXY) || 0,
 };
 
 if (!config.jwtSecret) {
   throw new Error('Falta JWT_SECRET en backend/.env (copia .env.example como .env)');
+}
+
+// T26: en producción no se arranca con los valores de ejemplo que están públicos en GitHub
+if (config.entorno === 'production') {
+  if (config.jwtSecret.length < 32 || config.jwtSecret === 'super_secret_jwt_key_infofix_cucei_2026') {
+    throw new Error('En producción JWT_SECRET debe ser un valor nuevo de al menos 32 caracteres');
+  }
+  if (config.codigoTaller === 'CAMBIA-ESTE-CODIGO' || config.codigoTaller === 'PRUEBA') {
+    throw new Error('En producción CODIGO_TALLER debe ser un código nuevo (no el de .env.example)');
+  }
+  if (!config.publicBaseUrl.startsWith('https://')) {
+    console.warn(`Aviso: PUBLIC_BASE_URL (${config.publicBaseUrl}) no es https; los QR no abrirán desde el celular`);
+  }
 }
 
 module.exports = config;
