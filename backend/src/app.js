@@ -5,6 +5,8 @@
  * @task T04
  * @author María Fernanda González Rodríguez
  */
+const fs = require('node:fs');
+const path = require('node:path');
 const express = require('express');
 const cors = require('cors');
 const config = require('./config');
@@ -14,6 +16,9 @@ const ordenes = require('./services/ordenes.service');
 const { texto } = require('./middleware/validar');
 
 const app = express();
+
+// T26: el hosting/ngrok termina el HTTPS y reenvía la petición; así req.ip es la del cliente
+app.set('trust proxy', config.trustProxy);
 
 app.use(cors({ origin: config.corsOrigin.split(',').map((o) => o.trim()) }));
 app.use(express.json({ limit: '100kb' }));
@@ -41,6 +46,23 @@ app.get('/api/dashboard', requiereSesion, (req, res) =>
 app.use('/api', () => {
   throw new HttpError(404, 'Ruta no encontrada');
 });
+
+// T26: en producción el mismo servidor entrega el frontend compilado (una sola URL https, sin CORS).
+// En desarrollo no existe frontend/dist y el frontend lo sirve Vite en el puerto 5173.
+const indexHtml = path.join(config.frontendDist, 'index.html');
+if (fs.existsSync(indexHtml)) {
+  // Los archivos de /assets llevan hash en el nombre: se pueden guardar en caché un año
+  app.use('/assets', express.static(path.join(config.frontendDist, 'assets'), { immutable: true, maxAge: '1y' }));
+  // Un archivo de /assets que no existe es 404, no index.html (el navegador lo tomaría como JS roto)
+  app.use('/assets', (req, res) => res.status(404).end());
+  app.use(express.static(config.frontendDist, { index: false }));
+  // Rutas de React (/login, /ordenes/5, /verificar/:token...): siempre index.html
+  app.get(/^\/(?!api\/|uploads\/).*/, (req, res) => {
+    res.set('Cache-Control', 'no-cache');
+    res.sendFile(indexHtml);
+  });
+}
+
 app.use(manejadorErrores);
 
 module.exports = app;
