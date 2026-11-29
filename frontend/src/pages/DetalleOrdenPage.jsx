@@ -2,7 +2,7 @@
  * @file DetalleOrdenPage.jsx
  * @description Expediente dinámico de la orden de reparación con máquina de estados lineal (RF-06),
  *              cotización al cliente en Diagnóstico (P10), refacciones en Reparación (RF-08),
- *              evidencias fotográficas (RF-07), garantía (RF-09) y acceso a certificado (RF-10).
+ *              evidencias fotográficas (RF-07), garantía con vigencia (RF-09) y acceso a certificado (RF-10).
  * @task T18 (RF-04, RF-06, RF-07, RF-08, RF-09, RF-10)
  * @author Yahúm Adair Hernández Martínez
  */
@@ -514,8 +514,8 @@ export default function DetalleOrdenPage() {
   const mostrarRefacciones = indiceEstado >= 2; // Desde Reparación en adelante
   const puedeEditarRefacciones = esReparacion; // Editable solo en Reparación
   const mostrarAvisos = indiceEstado >= 1 && !esEntregado; // Diagnóstico, Reparación y Pruebas
-  const mostrarEvidenciasDespues = indiceEstado >= 3; // En Pruebas
-  const puedeSubirDespues = esPruebas;
+  const mostrarEvidenciasDespues = indiceEstado >= 3; // En Pruebas y solo lectura en Entregado
+  const puedeSubirDespues = esPruebas; // Subida permitida únicamente en Pruebas
   const mostrarGarantia = indiceEstado >= 3; // En Pruebas y solo lectura en Entregado
   const puedeEditarGarantia = esPruebas;
 
@@ -980,7 +980,7 @@ export default function DetalleOrdenPage() {
                 </section>
               )}
 
-              {/* 4. Evidencias Fotográficas (Antes siempre; Después desde Reparación) */}
+              {/* 4. Evidencias Fotográficas (Antes siempre; Después solo en Pruebas y Entregado) */}
               <section className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm space-y-5">
                 <div className="flex items-center justify-between border-b border-slate-100 pb-3">
                   <h2 className="font-bold text-sm text-[#0B0D12] flex items-center gap-2">
@@ -1020,7 +1020,7 @@ export default function DetalleOrdenPage() {
                   )}
                 </div>
 
-                {/* Fotos de salida (Después) — visibles a partir de Reparación */}
+                {/* Fotos de salida (Después) — visibles a partir de Pruebas */}
                 {mostrarEvidenciasDespues && (
                   <div className="space-y-2 pt-3 border-t border-slate-100">
                     <div className="flex items-center justify-between">
@@ -1070,7 +1070,7 @@ export default function DetalleOrdenPage() {
                 )}
               </section>
 
-              {/* 5. Garantía (Editable en Pruebas y solo lectura en Entregado — RF-09) */}
+              {/* 5. Garantía (Editable en Pruebas y solo lectura con vigencia en Entregado — RF-09) */}
               {mostrarGarantia && (
                 <section className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm space-y-4">
                   <div className="flex items-center justify-between border-b border-slate-100 pb-3">
@@ -1131,10 +1131,33 @@ export default function DetalleOrdenPage() {
                       </div>
                     </form>
                   ) : (
-                    <div className="p-4 rounded-xl bg-slate-50 border border-slate-100 text-xs space-y-1">
-                      <p className="font-bold text-slate-800">
-                        Cobertura: {orden?.garantia?.dias ?? orden?.dias_garantia ?? 0} días naturales
-                      </p>
+                    <div className="p-4 rounded-xl bg-slate-50 border border-slate-100 text-xs space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="font-bold text-slate-800">
+                          Cobertura: {orden?.garantia?.dias ?? orden?.dias_garantia ?? 0} días naturales
+                        </p>
+                        {orden?.garantia?.vigente !== undefined && (
+                          <span
+                            className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
+                              orden.garantia.vigente
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : 'bg-rose-100 text-rose-800'
+                            }`}
+                          >
+                            {orden.garantia.vigente ? 'Garantía Vigente' : 'Garantía Vencida'}
+                          </span>
+                        )}
+                      </div>
+                      {(orden?.garantia?.fecha_fin || orden?.fecha_fin_garantia) && (
+                        <p className="text-[11px] font-mono text-slate-500">
+                          Vigencia hasta:{' '}
+                          <strong className="text-slate-700">
+                            {new Date(
+                              orden.garantia?.fecha_fin || orden.fecha_fin_garantia
+                            ).toLocaleDateString('es-MX')}
+                          </strong>
+                        </p>
+                      )}
                       <p className="text-slate-600 leading-relaxed">
                         {orden?.garantia?.terminos ||
                           orden?.terminos_garantia ||
