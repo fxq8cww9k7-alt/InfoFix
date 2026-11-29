@@ -514,8 +514,8 @@ export default function DetalleOrdenPage() {
   const mostrarRefacciones = indiceEstado >= 2; // Desde Reparación en adelante
   const puedeEditarRefacciones = esReparacion; // Editable solo en Reparación
   const mostrarAvisos = indiceEstado >= 1 && !esEntregado; // Diagnóstico, Reparación y Pruebas
-  const mostrarEvidenciasDespues = indiceEstado >= 2; // Desde Reparación en adelante
-  const puedeSubirDespues = esReparacion || esPruebas;
+  const mostrarEvidenciasDespues = indiceEstado >= 3; // En Pruebas
+  const puedeSubirDespues = esPruebas;
   const mostrarGarantia = indiceEstado >= 3; // En Pruebas y solo lectura en Entregado
   const puedeEditarGarantia = esPruebas;
 
