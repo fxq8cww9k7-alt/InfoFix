@@ -6,7 +6,7 @@
  * @author Yahúm Adair Hernández Martínez
  */
 
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { apiRequest } from '../api/client';
@@ -29,39 +29,64 @@ import {
   MessageSquare,
   ChevronDown,
   Check,
+  Receipt,
+  FileText,
 } from 'lucide-react';
 
 const ESTADOS = ['Recibido', 'Diagnóstico', 'Reparación', 'Pruebas', 'Entregado'];
 
-/** Configuración contextual para el modal de confirmación de cada transición (RF-06). */
+/** Configuración contextual para el modal de confirmación de cada transición. */
 const SIGUIENTE_ETAPA = {
   Recibido: {
     siguiente: 'Diagnóstico',
     boton: 'Iniciar Diagnóstico',
     titulo: 'Comenzar diagnóstico técnico',
-    placeholder: 'Ej. Equipo recibido en mesa técnica; iniciando revisión de encendido y pantalla...',
-    ayuda: 'Esta nota quedará registrada en la línea de tiempo y será visible en el seguimiento del cliente.',
+    etiquetaNota: 'Observación al ingresar a banco técnico *',
+    placeholder: 'Ej. Se ingresa a revisión de placa, batería y centro de carga...',
+    ayuda: 'Esta nota quedará registrada en el historial y será visible en el seguimiento del cliente.',
+    chips: [
+      'INGRESO A REVISIÓN TÉCNICA EN BANCO',
+      'SE INICIA DIAGNÓSTICO DE FALLA REPORTADA',
+      'EQUIPO EN REVISIÓN DE HARDWARE Y SOFTWARE',
+    ],
   },
   Diagnóstico: {
     siguiente: 'Reparación',
     boton: 'Iniciar Reparación',
     titulo: 'Pasar equipo a reparación',
-    placeholder: 'Ej. Diagnóstico concluido: falla en conector de carga y batería degradada. Se inicia sustitución...',
-    ayuda: 'Describe el diagnóstico técnico encontrado antes de intervenir el equipo.',
+    etiquetaNota: 'Diagnóstico final y confirmación del cliente *',
+    placeholder: 'Ej. Falla en centro de carga; cliente autorizó cotización de $650...',
+    ayuda: 'Describe el diagnóstico técnico encontrado y la autorización del cliente antes de intervenir el equipo.',
+    chips: [
+      'CLIENTE AUTORIZÓ COTIZACIÓN, INICIA REPARACIÓN',
+      'DIAGNÓSTICO CONFIRMADO, SE PROCEDE A INTERVENCIÓN',
+      'AUTORIZACIÓN CONFIRMADA POR CLIENTE',
+    ],
   },
   Reparación: {
     siguiente: 'Pruebas',
     boton: 'Enviar a Pruebas',
     titulo: 'Concluir reparación y pasar a pruebas',
-    placeholder: 'Ej. Se reemplazó módulo de pantalla y se realizó limpieza interna. Equipo listo para pruebas...',
+    etiquetaNota: 'Resumen del trabajo técnico realizado *',
+    placeholder: 'Ej. Se reemplazó componente dañado y se realizó limpieza interna...',
     ayuda: 'Resume los trabajos realizados durante la reparación.',
+    chips: [
+      'REPARACIÓN CONCLUIDA, PASA A PRUEBAS DE CALIDAD',
+      'REFACCIÓN INSTALADA, INICIAN PRUEBAS DE FUNCIONAMIENTO',
+      'TRABAJO TERMINADO, PENDIENTE VALIDACIÓN FINAL',
+    ],
   },
   Pruebas: {
     siguiente: 'Entregado',
     boton: 'Finalizar y Entregar',
     titulo: 'Confirmar entrega y emitir certificado',
-    placeholder: 'Ej. Pruebas de carga, audio, táctil y cámara aprobadas. Equipo entregado al cliente...',
+    etiquetaNota: 'Resultado de pruebas y cierre de entrega *',
+    placeholder: 'Ej. Pruebas de encendido, carga y audio aprobadas; entregado al cliente...',
     ayuda: 'Al confirmar se emitirá el certificado digital oficial con código QR y los datos quedarán congelados.',
+    chips: [
+      'PRUEBAS APROBADAS AL 100%, EQUIPO ENTREGADO AL CLIENTE',
+      'EQUIPO VERIFICADO CON EL CLIENTE EN MOSTRADOR',
+    ],
   },
 };
 
@@ -99,7 +124,7 @@ function obtenerFotosEtapa(evidencias, etapa) {
       const url = item.startsWith('/') || item.startsWith('http') ? item : `/uploads/${item}`;
       return { id: idx, url };
     }
-    const ruta = item.url || item.ruta || item.archivo || '';
+    const ruta = item.url || item.ruta || item.ruta_archivo || item.archivo || '';
     const url = ruta.startsWith('/') || ruta.startsWith('http') ? ruta : `/uploads/${ruta}`;
     return { id: item.id ?? idx, url };
   });
@@ -138,15 +163,26 @@ export default function DetalleOrdenPage() {
   const [enviandoEstado, setEnviandoEstado] = useState(false);
   const [errorModal, setErrorModal] = useState('');
 
-  // Refacciones (RF-08)
+  // Constructor de Cotización en Diagnóstico
+  const [cotConcepto, setCotConcepto] = useState('');
+  const [cotCosto, setCotCosto] = useState('');
+  const [cotDetalles, setCotDetalles] = useState('');
+  const [cotEnviarCorreo, setCotEnviarCorreo] = useState(true);
+  const [enviandoCotizacion, setEnviandoCotizacion] = useState(false);
+
+  // Refacciones (editable solo en Reparación)
   const [nuevaPieza, setNuevaPieza] = useState({ nombre: '', tipo: 'original', numero_serie: '' });
   const [guardandoPieza, setGuardandoPieza] = useState(false);
 
-  // Evidencias fotográficas "después" (RF-07)
+  // Evidencias fotográficas "después"
   const [subiendoFotos, setSubiendoFotos] = useState(false);
 
-  // Garantía (RF-09)
-  const [garantiaForm, setGarantiaForm] = useState({ dias_garantia: 30, terminos_garantia: '' });
+  // Garantía
+  const [garantiaForm, setGarantiaForm] = useState({
+    dias_garantia: 30,
+    terminos_garantia:
+      'Cubre defectos de mano de obra y refacciones instaladas. No aplica por golpes, humedad o manipulación externa.',
+  });
   const [guardandoGarantia, setGuardandoGarantia] = useState(false);
 
   // Avisos al cliente
@@ -175,7 +211,7 @@ export default function DetalleOrdenPage() {
    *
    * @returns {Promise<void>}
    */
-  const cargarDetalleOrden = async () => {
+  const cargarDetalleOrden = useCallback(async () => {
     try {
       setLoading(true);
       const [resOrden, resAvisos] = await Promise.all([
@@ -192,27 +228,30 @@ export default function DetalleOrdenPage() {
 
       // Precarga datos de garantía si ya existen en la orden
       const dias = detalle.garantia?.dias ?? detalle.dias_garantia;
-      const terminos = detalle.garantia?.terminos ?? detalle.terminos_garantia ?? '';
+      const terminos = detalle.garantia?.terminos ?? detalle.terminos_garantia;
       if (dias !== undefined && dias !== null) {
-        setGarantiaForm({ dias_garantia: dias, terminos_garantia: terminos });
+        setGarantiaForm((prev) => ({
+          dias_garantia: dias,
+          terminos_garantia: terminos || prev.terminos_garantia,
+        }));
       }
 
-      setAvisosLista(resAvisos.avisos || []);
-      const tipos = resAvisos.tipos || [];
+      setAvisosLista(Array.isArray(resAvisos.avisos) ? resAvisos.avisos : []);
+      const tipos = Array.isArray(resAvisos.tipos) ? resAvisos.tipos : [];
       setTiposAviso(tipos);
-      if (tipos.length > 0 && !avisoForm.tipo) {
-        setAvisoForm((prev) => ({ ...prev, tipo: tipos[0] }));
+      if (tipos.length > 0) {
+        setAvisoForm((prev) => (prev.tipo ? prev : { ...prev, tipo: tipos[0] }));
       }
     } catch (err) {
       setError(err.message || 'No se pudo cargar la información de la orden.');
     } finally {
       setLoading(false);
     }
-  };
+  }, [id]);
 
   useEffect(() => {
     cargarDetalleOrden();
-  }, [id]);
+  }, [cargarDetalleOrden]);
 
   /**
    * Muestra un mensaje temporal de confirmación en la parte superior del expediente.
@@ -260,6 +299,61 @@ export default function DetalleOrdenPage() {
       setErrorModal(err.message || 'No se pudo cambiar el estado de la orden.');
     } finally {
       setEnviandoEstado(false);
+    }
+  };
+
+  /**
+   * Envía una cotización estructurada al cliente usando el endpoint de avisos.
+   *
+   * @param {React.FormEvent<HTMLFormElement>} e Evento de envío del formulario.
+   * @returns {Promise<void>}
+   */
+  const handleEnviarCotizacion = async (e) => {
+    e.preventDefault();
+    if (!cotConcepto.trim() || !cotCosto.trim()) {
+      setError('Ingresa el nombre de la pieza o servicio y el costo estimado.');
+      return;
+    }
+    const costoNum = Number(cotCosto);
+    if (!Number.isFinite(costoNum) || costoNum < 0) {
+      setError('El costo estimado debe ser mayor o igual a 0.');
+      return;
+    }
+
+    const tipoCotizacion =
+      tiposAviso.find((t) => /cotiz|autoriz/i.test(t)) || tiposAviso[0] || 'requiere_autorizacion';
+
+    const textoCotizacion = [
+      `COTIZACIÓN: ${cotConcepto.trim().toUpperCase()}`,
+      `COSTO ESTIMADO: $${costoNum.toLocaleString('es-MX', { minimumFractionDigits: 2 })} MXN`,
+      cotDetalles.trim() ? `DETALLES: ${cotDetalles.trim().toUpperCase()}` : null,
+      'FAVOR DE CONFIRMAR AUTORIZACIÓN CON EL TALLER PARA INICIAR LA REPARACIÓN.',
+    ]
+      .filter(Boolean)
+      .join(' | ');
+
+    try {
+      setEnviandoCotizacion(true);
+      setError(null);
+      await apiRequest(`/api/ordenes/${id}/avisos`, {
+        method: 'POST',
+        body: {
+          tipo: tipoCotizacion,
+          adicional: textoCotizacion,
+          en_estatus: true,
+          por_correo: cotEnviarCorreo,
+        },
+      });
+      setCotConcepto('');
+      setCotCosto('');
+      setCotDetalles('');
+      const resAvisos = await apiRequest(`/api/ordenes/${id}/avisos`).catch(() => ({ avisos: [] }));
+      setAvisosLista(Array.isArray(resAvisos.avisos) ? resAvisos.avisos : []);
+      notificarExito('Cotización publicada en la página del cliente.');
+    } catch (err) {
+      setError(err.message || 'No se pudo enviar la cotización al cliente.');
+    } finally {
+      setEnviandoCotizacion(false);
     }
   };
 
@@ -434,15 +528,19 @@ export default function DetalleOrdenPage() {
 
   // Reglas de visibilidad progresiva según la etapa actual
   const indiceEstado = ESTADOS.indexOf(orden?.estado);
+  const esDiagnostico = orden?.estado === 'Diagnóstico';
+  const esReparacion = orden?.estado === 'Reparación';
+  const esPruebas = orden?.estado === 'Pruebas';
   const esEntregado = orden?.estado === 'Entregado';
+  const mostrarCotizacion = esDiagnostico;
   const mostrarRefacciones = indiceEstado >= 2; // Desde Reparación en adelante
-  const puedeEditarRefacciones = orden?.estado === 'Reparación';
+  const puedeEditarRefacciones = esReparacion;
   const mostrarAvisos = indiceEstado >= 1 && !esEntregado; // Diagnóstico, Reparación y Pruebas
   const mostrarEvidenciasDespues = indiceEstado >= 3; // Desde Pruebas en adelante
-  const puedeSubirDespues = orden?.estado === 'Pruebas';
+  const puedeSubirDespues = esPruebas;
   const mostrarGarantia = indiceEstado >= 3; // En Pruebas y solo lectura en Entregado
-  const puedeEditarGarantia = orden?.estado === 'Pruebas';
-  const puedeAvisarListo = orden?.estado === 'Pruebas' || orden?.estado === 'Entregado';
+  const puedeEditarGarantia = esPruebas;
+  const puedeAvisarListo = esPruebas || esEntregado;
   const tiposAvisoDisponibles = tiposAviso.filter((t) => t !== 'listo_para_recoger' || puedeAvisarListo);
 
   const transicionActual = SIGUIENTE_ETAPA[orden?.estado] || null;
@@ -486,7 +584,16 @@ export default function DetalleOrdenPage() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <Link
+              to={`/ordenes/${orden.id}/nota`}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold transition-all"
+              title="Reimprimir nota de recepción con QR"
+            >
+              <Printer className="w-3.5 h-3.5" />
+              <span>Nota QR</span>
+            </Link>
+
             {tokenEstatus && (
               <a
                 href={`/estatus/${tokenEstatus}`}
@@ -658,7 +765,7 @@ export default function DetalleOrdenPage() {
                       {orden?.dispositivo?.marca} {orden?.dispositivo?.modelo}
                     </strong>
                     <p className="text-slate-500 font-mono text-[11px]">
-                      IMEI/SN: {orden?.dispositivo?.imei_o_serie || '—'}
+                      {orden?.dispositivo?.tipo === 'celular' ? 'IMEI' : 'S/N'}: {orden?.dispositivo?.imei_o_serie || '—'}
                     </p>
                     {orden?.dispositivo?.contrasena_equipo && (
                       <p className="text-[11px] text-amber-700 mt-1 inline-flex items-center gap-1 bg-amber-50 px-2 py-0.5 rounded-md border border-amber-200">
@@ -684,7 +791,89 @@ export default function DetalleOrdenPage() {
                 </div>
               </section>
 
-              {/* 2. Evidencias Fotográficas (Antes siempre; Después desde Reparación) */}
+              {/* 2. Cotización al Cliente — Solo visible en Diagnóstico */}
+              {mostrarCotizacion && (
+                <section className="bg-white border border-[#24529F]/30 rounded-2xl p-6 shadow-sm space-y-4">
+                  <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                    <h2 className="font-bold text-sm text-[#0B0D12] flex items-center gap-2">
+                      <Receipt className="w-4 h-4 text-[#24529F]" />
+                      Cotización de Piezas y Servicio para el Cliente
+                    </h2>
+                    <span className="text-[10px] font-mono bg-blue-50 text-[#24529F] px-2 py-0.5 rounded-md font-semibold">
+                      DIAGNÓSTICO
+                    </span>
+                  </div>
+
+                  <p className="text-xs text-slate-500">
+                    Envía la cotización a la página del cliente (y por correo si proporcionó uno) para que autorice antes de iniciar la reparación.
+                  </p>
+
+                  <form noValidate onSubmit={handleEnviarCotizacion} className="space-y-3 text-xs">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div className="sm:col-span-2">
+                        <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                          Pieza o servicio requerido *
+                        </label>
+                        <input
+                          type="text"
+                          value={cotConcepto}
+                          onChange={(e) => setCotConcepto(e.target.value)}
+                          placeholder="Ej. Pantalla original + mano de obra"
+                          className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-800 focus:outline-none focus:border-[#24529F]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                          Costo estimado (MXN) *
+                        </label>
+                        <input
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          value={cotCosto}
+                          onChange={(e) => setCotCosto(e.target.value)}
+                          placeholder="1250.00"
+                          className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs font-mono text-slate-800 focus:outline-none focus:border-[#24529F]"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                        Detalles adicionales (opcional)
+                      </label>
+                      <textarea
+                        rows={2}
+                        value={cotDetalles}
+                        onChange={(e) => setCotDetalles(e.target.value)}
+                        placeholder="Ej. Tiempo estimado de entrega: 24 horas hábiles."
+                        className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-800 focus:outline-none focus:border-[#24529F]"
+                      />
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                      <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-600 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={cotEnviarCorreo}
+                          onChange={(e) => setCotEnviarCorreo(e.target.checked)}
+                        />
+                        Enviar también por correo electrónico al cliente
+                      </label>
+                      <button
+                        type="submit"
+                        disabled={enviandoCotizacion}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#24529F] hover:bg-[#1d4280] text-white text-xs font-semibold disabled:opacity-50 cursor-pointer"
+                      >
+                        <Send className="w-3.5 h-3.5" />
+                        {enviandoCotizacion ? 'Enviando...' : 'Enviar cotización al cliente'}
+                      </button>
+                    </div>
+                  </form>
+                </section>
+              )}
+
+              {/* 2. Evidencias Fotográficas (Antes siempre; Después desde Pruebas) */}
               <section className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm space-y-5">
                 <div className="flex items-center justify-between border-b border-slate-100 pb-3">
                   <h2 className="font-bold text-sm text-[#0B0D12] flex items-center gap-2">
@@ -934,14 +1123,47 @@ export default function DetalleOrdenPage() {
                       </div>
                     </form>
                   ) : (
-                    <div className="p-4 rounded-xl bg-slate-50 border border-slate-100 text-xs space-y-1">
-                      <p className="font-bold text-slate-800">
-                        Cobertura: {orden?.garantia?.dias ?? orden?.dias_garantia ?? 0} días naturales
-                      </p>
-                      <p className="text-slate-600 leading-relaxed">
-                        {orden?.garantia?.terminos || orden?.terminos_garantia || 'Sin términos registrados.'}
-                      </p>
-                    </div>
+                    (() => {
+                      const garantiaVigente =
+                        orden?.garantia?.vigente ?? orden?.garantia?.estado === 'Vigente';
+                      const fechaFinGarantia =
+                        orden?.garantia?.fecha_fin ||
+                        orden?.garantia?.fin ||
+                        orden?.fecha_fin_garantia;
+                      return (
+                        <div className="p-4 rounded-xl bg-slate-50 border border-slate-100 text-xs space-y-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <p className="font-bold text-slate-800">
+                              Cobertura: {orden?.garantia?.dias ?? orden?.dias_garantia ?? 0} días naturales
+                            </p>
+                            {(orden?.garantia?.vigente !== undefined || orden?.garantia?.estado) && (
+                              <span
+                                className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
+                                  garantiaVigente
+                                    ? 'bg-emerald-100 text-emerald-800'
+                                    : 'bg-rose-100 text-rose-800'
+                                }`}
+                              >
+                                {garantiaVigente ? 'Garantía Vigente' : 'Garantía Vencida'}
+                              </span>
+                            )}
+                          </div>
+                          {fechaFinGarantia && (
+                            <p className="text-[11px] font-mono text-slate-500">
+                              Vigencia hasta:{' '}
+                              <strong className="text-slate-700">
+                                {new Date(fechaFinGarantia).toLocaleDateString('es-MX')}
+                              </strong>
+                            </p>
+                          )}
+                          <p className="text-slate-600 leading-relaxed">
+                            {orden?.garantia?.terminos ||
+                              orden?.terminos_garantia ||
+                              'Sin términos registrados.'}
+                          </p>
+                        </div>
+                      );
+                    })()
                   )}
                 </section>
               )}
@@ -1064,26 +1286,38 @@ export default function DetalleOrdenPage() {
 
               {/* Historial de la orden */}
               <section className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm space-y-4">
-                <h2 className="font-bold text-sm text-[#0B0D12] border-b border-slate-100 pb-3">
-                  Historial de la orden
-                </h2>
-                <div className="space-y-3">
+                <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                  <h2 className="font-bold text-sm text-[#0B0D12] flex items-center gap-2">
+                    <Clock className="w-4 h-4 text-[#24529F]" />
+                    Historial de la orden
+                  </h2>
+                </div>
+                <div className="space-y-4">
                   {!orden?.historial || orden.historial.length === 0 ? (
                     <p className="text-xs text-slate-400 italic">Sin movimientos registrados.</p>
                   ) : (
                     orden.historial.map((h, index) => (
                       <div
                         key={h.id ?? index}
-                        className="flex items-start gap-3 text-xs border-l-2 border-[#24529F] pl-3 py-1"
+                        className="relative pl-4 border-l-2 border-[#24529F]/30"
                       >
-                        <div>
-                          <span className="font-bold text-slate-800 block">{h.estado}</span>
-                          <p className="text-slate-600 mt-0.5 leading-relaxed">{h.nota}</p>
-                          <span className="text-[10px] text-slate-400 font-mono mt-1 block">
+                        <span className="w-2.5 h-2.5 rounded-full bg-[#24529F] absolute -left-[6px] top-1" />
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-bold text-[#0D1B3E]">{h.estado}</span>
+                          <span className="text-[10px] text-slate-400 font-mono">
                             {h.fecha ? new Date(h.fecha).toLocaleString('es-MX') : ''}
-                            {h.usuario || h.tecnico ? ` · ${h.usuario || h.tecnico}` : ''}
                           </span>
                         </div>
+                        <p className="text-xs text-slate-700 mt-1 bg-slate-50 rounded-lg px-2.5 py-1.5 border border-slate-100 leading-relaxed">
+                          <FileText className="w-3 h-3 inline mr-1 text-slate-400" />
+                          {h.nota}
+                        </p>
+                        <p className="text-[10px] text-slate-400 mt-1">
+                          Responsable:{' '}
+                          <span className="font-medium text-slate-600">
+                            {h.usuario || h.tecnico || 'Personal del taller'}
+                          </span>
+                        </p>
                       </div>
                     ))
                   )}
@@ -1097,7 +1331,7 @@ export default function DetalleOrdenPage() {
       {/* ================= MODAL DE CONFIRMACIÓN DE CAMBIO DE ESTADO (RF-06) ================= */}
       {modalEstadoAbierto && transicionActual && (
         <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white border border-slate-200 rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4">
+          <div className="bg-white border border-slate-200 rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-4">
             <div className="flex items-start justify-between gap-2">
               <div>
                 <span className="text-[10px] font-mono uppercase font-bold text-[#24529F]">
@@ -1124,8 +1358,8 @@ export default function DetalleOrdenPage() {
 
             <form onSubmit={handleConfirmarCambioEstado} noValidate className="space-y-3">
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Descripción del avance *
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  {transicionActual.etiquetaNota}
                 </label>
                 <textarea
                   rows={3}
@@ -1137,7 +1371,22 @@ export default function DetalleOrdenPage() {
                   }}
                   className="w-full border border-slate-200 rounded-xl p-3 text-xs text-slate-800 focus:outline-none focus:border-[#24529F]"
                 />
-                <p className="text-[11px] text-slate-400 mt-1">{transicionActual.ayuda}</p>
+                <div className="flex flex-wrap gap-1.5 mt-2">
+                  {transicionActual.chips.map((chip) => (
+                    <button
+                      type="button"
+                      key={chip}
+                      onClick={() => {
+                        setNotaEstado(chip);
+                        if (errorModal) setErrorModal('');
+                      }}
+                      className="text-[10px] px-2.5 py-1 rounded-full bg-slate-100 hover:bg-blue-50 hover:text-[#24529F] text-slate-600 font-medium transition-colors cursor-pointer"
+                    >
+                      + {chip}
+                    </button>
+                  ))}
+                </div>
+                <p className="text-[11px] text-slate-400 mt-1.5">{transicionActual.ayuda}</p>
               </div>
 
               {errorModal && (

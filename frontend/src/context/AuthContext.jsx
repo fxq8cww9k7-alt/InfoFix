@@ -1,3 +1,11 @@
+/**
+ * @file AuthContext.jsx
+ * @description Contexto global de autenticación JWT con soporte para "Mantener sesión iniciada"
+ *              y redirección reactiva al expirar la sesión (RF-01).
+ * @task T07 (RF-01)
+ * @author Yahúm Adair Hernández Martínez
+ */
+
 import { createContext, useContext, useState, useEffect } from 'react';
 import { authStorage, authApi } from '../api/client';
 
@@ -8,16 +16,15 @@ export function AuthProvider({ children }) {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    // Al montar, si hay token validamos que la sesión siga activa
     const token = authStorage.getToken();
     if (token) {
-      authApi.me()
+      authApi
+        .me()
         .then((res) => {
           setUser(res.usuario);
           authStorage.setUser(res.usuario);
         })
         .catch(() => {
-          // Token vencido o revocado
           authStorage.clear();
           setUser(null);
         })
@@ -25,20 +32,28 @@ export function AuthProvider({ children }) {
     } else {
       setLoading(false);
     }
+
+    const handleSesionExpirada = () => {
+      authStorage.clear();
+      setUser(null);
+    };
+
+    window.addEventListener('infofix:sesion-expirada', handleSesionExpirada);
+    return () => window.removeEventListener('infofix:sesion-expirada', handleSesionExpirada);
   }, []);
 
-  const login = async (email, password) => {
+  const login = async (email, password, mantenerSesion = true) => {
     const res = await authApi.login(email, password);
-    authStorage.setToken(res.token);
-    authStorage.setUser(res.usuario);
+    authStorage.setToken(res.token, mantenerSesion);
+    authStorage.setUser(res.usuario, mantenerSesion);
     setUser(res.usuario);
     return res.usuario;
   };
 
   const registro = async (datos) => {
     const res = await authApi.registro(datos);
-    authStorage.setToken(res.token);
-    authStorage.setUser(res.usuario);
+    authStorage.setToken(res.token, true);
+    authStorage.setUser(res.usuario, true);
     setUser(res.usuario);
     return res.usuario;
   };
@@ -49,7 +64,9 @@ export function AuthProvider({ children }) {
   };
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, registro, logout, isAuthenticated: Boolean(user) }}>
+    <AuthContext.Provider
+      value={{ user, loading, login, registro, logout, isAuthenticated: Boolean(user) }}
+    >
       {children}
     </AuthContext.Provider>
   );
