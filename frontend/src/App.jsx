@@ -1,7 +1,14 @@
-import { BrowserRouter as Router, Routes, Route, Navigate, useNavigate, useLocation } from 'react-router-dom';
-import { Lock } from 'lucide-react';
+/**
+ * @file App.jsx
+ * @description Enrutador principal del frontend InfoFIX (rutas públicas QR y panel privado del taller).
+ * @task T14 (RF-01, RF-12, RF-13)
+ * @author Yahúm Adair Hernández Martínez
+ */
+
+import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import AuthPage from './pages/AuthPage';
+import RestablecerPasswordPage from './pages/RestablecerPasswordPage';
 import DashboardPage from './pages/DashboardPage';
 import OrdenesPage from './pages/OrdenesPage';
 import NuevaOrdenPage from './pages/NuevaOrdenPage';
@@ -14,13 +21,20 @@ import PublicStatusPage from './pages/PublicStatusPage';
 import PublicVerifyPage from './pages/PublicVerifyPage';
 import ImprimiblePage from './pages/ImprimiblePage';
 
+/**
+ * Envuelve las rutas internas del taller bloqueando el acceso si no hay sesión JWT activa (RF-01).
+ *
+ * @param {Object} props Propiedades del componente.
+ * @param {React.ReactNode} props.children Vista protegida a renderizar.
+ * @returns {JSX.Element} Hijos autorizados o redirección a /login.
+ */
 function ProtectedRoute({ children }) {
   const { user, loading } = useAuth();
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-[#F4F7FB] flex items-center justify-center text-slate-500 font-mono text-xs">
-        <div className="w-8 h-8 border-2 border-[#24529F]/20 border-t-[#24529F] rounded-full animate-spin" />
+      <div className="min-h-screen bg-slate-950 flex items-center justify-center text-slate-400 font-mono text-xs">
+        <div className="w-8 h-8 border-2 border-cyan-500/20 border-t-cyan-400 rounded-full animate-spin" />
       </div>
     );
   }
@@ -32,6 +46,11 @@ function ProtectedRoute({ children }) {
   return children;
 }
 
+/**
+ * Redirige la ruta raíz según el estado de autenticación actual.
+ *
+ * @returns {JSX.Element|null} Redirección a /dashboard o /login.
+ */
 function RootRedirect() {
   const { user, loading } = useAuth();
   if (loading) return null;
@@ -39,66 +58,22 @@ function RootRedirect() {
 }
 
 /**
- * Modal global de sesión expirada (P1 Variante: aviso de sesión expirada).
- * Se muestra sobre la vista actual sin perder el contexto hasta que el usuario reinicie sesión.
+ * Componente raíz de rutas de InfoFIX.
+ *
+ * @returns {JSX.Element} Árbol de rutas públicas y privadas del taller.
  */
-function SesionExpiradaModal() {
-  const { sesionExpirada, logout } = useAuth();
-  const navigate = useNavigate();
-  const location = useLocation();
-
-  const esRutaPublica =
-    location.pathname.startsWith('/estatus') ||
-    location.pathname.startsWith('/verificar') ||
-    location.pathname.startsWith('/login') ||
-    location.pathname.startsWith('/restablecer');
-
-  if (!sesionExpirada || esRutaPublica) return null;
-
-  const handleReiniciar = () => {
-    logout();
-    navigate('/login');
-  };
-
-  return (
-    <div className="fixed inset-0 z-[100] bg-[#060F1F]/55 backdrop-blur-[2px] flex items-center justify-center p-4 animate-in fade-in duration-200">
-      <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-md w-full p-8 text-center text-[#0B0D12]">
-        <div className="w-12 h-12 rounded-full bg-[#EFF4FB] text-[#24529F] flex items-center justify-center mx-auto mb-5">
-          <Lock className="w-5 h-5" />
-        </div>
-
-        <h2 className="text-xl font-bold text-[#0B0D12] tracking-tight">Tu sesión expiró</h2>
-        <p className="text-xs sm:text-sm text-[#5A6578] mt-2 mb-6 leading-relaxed">
-          Por seguridad cerramos tu sesión después de un tiempo sin actividad. Vuelve a iniciar sesión para seguir trabajando.
-        </p>
-
-        <button
-          type="button"
-          onClick={handleReiniciar}
-          className="w-full bg-[#0D1B3E] hover:bg-[#12284A] text-white font-semibold py-2.5 px-4 rounded-xl text-xs sm:text-sm transition-all shadow-sm cursor-pointer"
-        >
-          Iniciar sesión de nuevo
-        </button>
-
-        <p className="text-[11px] text-slate-400 mt-3">Los cambios no se perdieron.</p>
-      </div>
-    </div>
-  );
-}
-
 export default function App() {
   return (
     <AuthProvider>
       <Router>
-        <SesionExpiradaModal />
         <Routes>
           {/* Rutas Públicas de Cliente (escaneo de QR) */}
           <Route path="/estatus/:token" element={<PublicStatusPage />} />
           <Route path="/verificar/:token" element={<PublicVerifyPage />} />
 
-          {/* Autenticación y recuperación de contraseña (P1, P2, P3) */}
+          {/* Autenticación de Personal del Taller */}
           <Route path="/login" element={<AuthPage />} />
-          <Route path="/restablecer" element={<AuthPage modoInicial="restablecer" />} />
+          <Route path="/restablecer" element={<RestablecerPasswordPage />} />
 
           {/* Panel Privado del Taller */}
           <Route
@@ -134,6 +109,14 @@ export default function App() {
             }
           />
           <Route
+            path="/ordenes/:id/nota"
+            element={
+              <ProtectedRoute>
+                <ImprimiblePage modo="nota" />
+              </ProtectedRoute>
+            }
+          />
+          <Route
             path="/clientes"
             element={
               <ProtectedRoute>
@@ -158,18 +141,18 @@ export default function App() {
             }
           />
           <Route
-            path="/notificaciones"
+            path="/certificados/:token"
             element={
               <ProtectedRoute>
-                <NotificacionesPage />
+                <ImprimiblePage modo="certificado" />
               </ProtectedRoute>
             }
           />
           <Route
-            path="/certificados/:token"
+            path="/notificaciones"
             element={
               <ProtectedRoute>
-                <ImprimiblePage />
+                <NotificacionesPage />
               </ProtectedRoute>
             }
           />

@@ -2,6 +2,7 @@
  * @file ordenes.service.js
  * @description Gestión de órdenes (bloque 2.3): folios, máquina de estados, evidencias,
  *              refacciones, garantía, bitácora, dashboard y búsqueda.
+ * @task T12, T13, T15, T16, T17, T25 (RF-04 a RF-09, RF-13, RF-14; pantallas P4, P6–P9, P17)
  * @author María Fernanda González Rodríguez
  */
 const crypto = require('node:crypto');
@@ -53,7 +54,7 @@ function siguienteFolio(anio) {
 }
 
 /**
- * Consulta en tiempo real el próximo folio sin consumirlo (para vista previa en P6).
+ * Consulta el próximo folio consecutivo sin consumirlo (vista previa en recepción).
  *
  * @returns {string}
  */
@@ -393,14 +394,9 @@ function obtenerDetalle(id) {
     .prepare('SELECT token_uuid, url_publica, fecha_emision FROM certificados WHERE orden_id = ?')
     .get(id);
   const tecnico = db.prepare('SELECT id, nombre FROM usuarios WHERE id = ?').get(orden.usuario_id);
-  const reparacionesPreviasLista = db
-    .prepare(
-      `SELECT id, folio, falla_reportada, fecha_entrega
-         FROM ordenes
-        WHERE dispositivo_id = ? AND estado = 'Entregado' AND id <> ?
-        ORDER BY fecha_entrega DESC, id DESC`,
-    )
-    .all(orden.dispositivo_id, id);
+  const { n: reparacionesPrevias } = db
+    .prepare("SELECT COUNT(*) AS n FROM ordenes WHERE dispositivo_id = ? AND estado = 'Entregado' AND id <> ?")
+    .get(orden.dispositivo_id, id);
 
   return {
     id: orden.id,
@@ -417,11 +413,7 @@ function obtenerDetalle(id) {
     garantia: resumenGarantia(orden),
     url_estatus: certificados.urlEstatus(orden.token_estatus),
     cliente,
-    dispositivo: {
-      ...dispositivo,
-      reparaciones_previas: reparacionesPreviasLista.length,
-      reparaciones_previas_detalle: reparacionesPreviasLista,
-    },
+    dispositivo: { ...dispositivo, reparaciones_previas: reparacionesPrevias },
     historial,
     evidencias: {
       antes: evidencias.filter((e) => e.tipo === 'antes'),
@@ -476,7 +468,6 @@ function dashboard({ estado } = {}) {
     // Para la gráfica "equipos por etapa"
     por_etapa: ESTADOS.slice(0, -1).map((e) => ({ estado: e, total: conteos[e] })),
     ordenes_activas: activas,
-    taller: config.taller,
     mensaje: activas.length ? null : 'No hay órdenes de reparación activas registradas',
   };
 }

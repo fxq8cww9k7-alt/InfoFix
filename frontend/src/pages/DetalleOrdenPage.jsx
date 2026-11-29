@@ -1,1680 +1,1424 @@
 /**
  * @file DetalleOrdenPage.jsx
- * @description Pantalla integral de Detalle de la Orden (P7) de InfoFIX.
- *              Incluye expediente, línea de tiempo inmutable, evidencias reales antes/después con lightbox,
- *              piezas reemplazadas, datos de cliente y equipo, configuración de garantía, checklist
- *              de certificación y todas las variantes oficiales (recién creada, en reparación, entregada/bloqueada, móvil).
+ * @description Expediente dinámico de la orden de reparación con máquina de estados (RF-06),
+ *              evidencias fotográficas (RF-07), refacciones (RF-08), garantía (RF-09) y avisos al cliente (P10).
+ * @task T18 (RF-04, RF-06, RF-07, RF-08, RF-09, RF-10)
+ * @author Yahúm Adair Hernández Martínez
  */
 
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { useParams, Link, useNavigate, useLocation } from 'react-router-dom';
+import { useParams, Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { apiRequest } from '../api/client';
+import TallerSidebar from '../components/TallerSidebar';
 import {
-  Wrench,
-  Home,
-  ClipboardList,
-  Plus,
-  Users,
-  Smartphone,
-  FileCheck,
-  Search,
-  Bell,
-  Printer,
-  Send,
-  ArrowRight,
   ArrowLeft,
-  Check,
+  CheckCircle2,
   Clock,
   ShieldCheck,
-  AlertCircle,
-  Lock,
-  Camera,
-  X,
+  PackagePlus,
   Trash2,
-  Edit3,
-  ChevronRight,
-  Package,
-  QrCode,
-  Copy,
-  LogOut,
+  AlertCircle,
+  Camera,
+  Send,
+  Printer,
+  ExternalLink,
+  X,
+  Lock,
+  Upload,
+  MessageSquare,
+  ChevronDown,
+  Check,
+  Receipt,
+  FileText,
 } from 'lucide-react';
 
-import VerFotoModal from '../components/ordenes/VerFotoModal';
-import PiezaModal from '../components/ordenes/PiezaModal';
-import EliminarPiezaModal from '../components/ordenes/EliminarPiezaModal';
-import SubirFotoModal from '../components/ordenes/SubirFotoModal';
-import NotificarClienteModal from '../components/ordenes/NotificarClienteModal';
-import AvanzarEstadoModal from '../components/ordenes/AvanzarEstadoModal';
-import EditarEstadoInicialModal from '../components/ordenes/EditarEstadoInicialModal';
-import NotaServicioModal from '../components/ordenes/NotaServicioModal';
-import CertificadoModal from '../components/ordenes/CertificadoModal';
-import DispositivoIlustracion from '../components/ordenes/DispositivoIlustracion';
+const ESTADOS = ['Recibido', 'Diagnóstico', 'Reparación', 'Pruebas', 'Entregado'];
 
-const ESTADOS_ORDEN = ['Recibido', 'Diagnóstico', 'Reparación', 'Pruebas', 'Entregado'];
+/** Configuración contextual para el modal de confirmación de cada transición. */
+const SIGUIENTE_ETAPA = {
+  Recibido: {
+    siguiente: 'Diagnóstico',
+    boton: 'Iniciar Diagnóstico',
+    titulo: 'Comenzar diagnóstico técnico',
+    etiquetaNota: 'Observación al ingresar a banco técnico *',
+    placeholder: 'Ej. Se ingresa a revisión de placa, batería y centro de carga...',
+    ayuda: 'Esta nota quedará registrada en el historial y será visible en el seguimiento del cliente.',
+    chips: [
+      'INGRESO A REVISIÓN TÉCNICA EN BANCO',
+      'SE INICIA DIAGNÓSTICO DE FALLA REPORTADA',
+      'EQUIPO EN REVISIÓN DE HARDWARE Y SOFTWARE',
+    ],
+  },
+  Diagnóstico: {
+    siguiente: 'Reparación',
+    boton: 'Iniciar Reparación',
+    titulo: 'Pasar equipo a reparación',
+    etiquetaNota: 'Diagnóstico final y confirmación del cliente *',
+    placeholder: 'Ej. Falla en centro de carga; cliente autorizó cotización de $650...',
+    ayuda: 'Describe el diagnóstico técnico encontrado y la autorización del cliente antes de intervenir el equipo.',
+    chips: [
+      'CLIENTE AUTORIZÓ COTIZACIÓN, INICIA REPARACIÓN',
+      'DIAGNÓSTICO CONFIRMADO, SE PROCEDE A INTERVENCIÓN',
+      'AUTORIZACIÓN CONFIRMADA POR CLIENTE',
+    ],
+  },
+  Reparación: {
+    siguiente: 'Pruebas',
+    boton: 'Enviar a Pruebas',
+    titulo: 'Concluir reparación y pasar a pruebas',
+    etiquetaNota: 'Resumen del trabajo técnico realizado *',
+    placeholder: 'Ej. Se reemplazó componente dañado y se realizó limpieza interna...',
+    ayuda: 'Resume los trabajos realizados durante la reparación.',
+    chips: [
+      'REPARACIÓN CONCLUIDA, PASA A PRUEBAS DE CALIDAD',
+      'REFACCIÓN INSTALADA, INICIAN PRUEBAS DE FUNCIONAMIENTO',
+      'TRABAJO TERMINADO, PENDIENTE VALIDACIÓN FINAL',
+    ],
+  },
+  Pruebas: {
+    siguiente: 'Entregado',
+    boton: 'Finalizar y Entregar',
+    titulo: 'Confirmar entrega y emitir certificado',
+    etiquetaNota: 'Resultado de pruebas y cierre de entrega *',
+    placeholder: 'Ej. Pruebas de encendido, carga y audio aprobadas; entregado al cliente...',
+    ayuda: 'Al confirmar se emitirá el certificado digital oficial con código QR y los datos quedarán congelados.',
+    chips: [
+      'PRUEBAS APROBADAS AL 100%, EQUIPO ENTREGADO AL CLIENTE',
+      'EQUIPO VERIFICADO CON EL CLIENTE EN MOSTRADOR',
+    ],
+  },
+};
 
+/**
+ * Extrae el token de estatus desde la orden ya sea por campo directo o desde url_estatus.
+ *
+ * @param {Object|null} orden Objeto de detalle de la orden.
+ * @returns {string|null} Token UUID de consulta pública de estatus.
+ */
+function obtenerTokenEstatus(orden) {
+  if (!orden) return null;
+  if (orden.token_estatus) return orden.token_estatus;
+  if (orden.url_estatus) {
+    const partes = orden.url_estatus.split('/estatus/');
+    return partes[1] || null;
+  }
+  return null;
+}
+
+/**
+ * Normaliza la lista de evidencias fotográficas de una etapa ('antes' o 'despues').
+ *
+ * @param {Object|Array|undefined} evidencias Estructura de evidencias devuelta por el backend.
+ * @param {'antes'|'despues'} etapa Etapa solicitada.
+ * @returns {Array<{id?: number, url: string}>} Lista uniforme de URLs de imagen.
+ */
+function obtenerFotosEtapa(evidencias, etapa) {
+  if (!evidencias) return [];
+  const lista = Array.isArray(evidencias)
+    ? evidencias.filter((e) => (e.tipo || e.etapa) === etapa)
+    : evidencias[etapa] || [];
+
+  return lista.map((item, idx) => {
+    if (typeof item === 'string') {
+      const url = item.startsWith('/') || item.startsWith('http') ? item : `/uploads/${item}`;
+      return { id: idx, url };
+    }
+    const ruta = item.url || item.ruta || item.ruta_archivo || item.archivo || '';
+    const url = ruta.startsWith('/') || ruta.startsWith('http') ? ruta : `/uploads/${ruta}`;
+    return { id: item.id ?? idx, url };
+  });
+}
+
+/**
+ * Convierte el identificador técnico de un tipo de aviso en una etiqueta legible.
+ *
+ * @param {string} tipo Clave del tipo de aviso del backend.
+ * @returns {string} Etiqueta amigable para el selector.
+ */
+function formatearTipoAviso(tipo) {
+  return String(tipo)
+    .replace(/_/g, ' ')
+    .replace(/^\w/, (c) => c.toUpperCase());
+}
+
+/**
+ * Vista de expediente dinámico de una orden de reparación.
+ *
+ * @returns {JSX.Element} Expediente completo con control secuencial de etapas.
+ */
 export default function DetalleOrdenPage() {
   const { id } = useParams();
-  const { user, logout } = useAuth();
-  const navigate = useNavigate();
-  const location = useLocation();
+  const { user } = useAuth();
 
   const [orden, setOrden] = useState(null);
-  const [certificadoQr, setCertificadoQr] = useState(null);
+  const [certificadoEmitido, setCertificadoEmitido] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
-  const [resumenActivas, setResumenActivas] = useState(0);
-  const [imgErrors, setImgErrors] = useState({});
+  const [mensajeOk, setMensajeOk] = useState('');
 
-  // Formulario de garantía (vacío hasta que se guarde o exista en BD)
-  const [diasGarantia, setDiasGarantia] = useState('');
-  const [terminosGarantia, setTerminosGarantia] = useState('');
+  // Modal de transición de estado (RF-06)
+  const [modalEstadoAbierto, setModalEstadoAbierto] = useState(false);
+  const [notaEstado, setNotaEstado] = useState('');
+  const [enviandoEstado, setEnviandoEstado] = useState(false);
+  const [errorModal, setErrorModal] = useState('');
+
+  // Constructor de Cotización en Diagnóstico
+  const [cotConcepto, setCotConcepto] = useState('');
+  const [cotCosto, setCotCosto] = useState('');
+  const [cotDetalles, setCotDetalles] = useState('');
+  const [cotEnviarCorreo, setCotEnviarCorreo] = useState(true);
+  const [enviandoCotizacion, setEnviandoCotizacion] = useState(false);
+
+  // Refacciones (editable solo en Reparación)
+  const [nuevaPieza, setNuevaPieza] = useState({ nombre: '', tipo: 'original', numero_serie: '' });
+  const [guardandoPieza, setGuardandoPieza] = useState(false);
+
+  // Evidencias fotográficas "después"
+  const [subiendoFotos, setSubiendoFotos] = useState(false);
+
+  // Garantía
+  const [garantiaForm, setGarantiaForm] = useState({
+    dias_garantia: 30,
+    terminos_garantia:
+      'Cubre defectos de mano de obra y refacciones instaladas. No aplica por golpes, humedad o manipulación externa.',
+  });
   const [guardandoGarantia, setGuardandoGarantia] = useState(false);
 
-  // Notificaciones (campana)
-  const [notificaciones, setNotificaciones] = useState([]);
-  const [noLeidas, setNoLeidas] = useState(0);
-  const [notifAbierto, setNotifAbierto] = useState(false);
-  const notifRef = useRef(null);
+  // Avisos al cliente
+  const [avisosLista, setAvisosLista] = useState([]);
+  const [tiposAviso, setTiposAviso] = useState([]);
+  const [avisoForm, setAvisoForm] = useState({ tipo: '', adicional: '', en_estatus: true, por_correo: false });
+  const [enviandoAviso, setEnviandoAviso] = useState(false);
 
-  // Modales
-  const [modalFotoAbierto, setModalFotoAbierto] = useState(false);
-  const [fotoActualIndex, setFotoActualIndex] = useState(0);
-  const [modalPiezaAbierto, setModalPiezaAbierto] = useState(false);
-  const [modoPieza, setModoPieza] = useState('crear');
-  const [piezaSeleccionada, setPiezaSeleccionada] = useState(null);
-  const [modalEliminarPiezaAbierto, setModalEliminarPiezaAbierto] = useState(false);
-  const [modalSubirFotoAbierto, setModalSubirFotoAbierto] = useState(false);
-  const [modalNotificarAbierto, setModalNotificarAbierto] = useState(false);
-  const [modalAvanzarAbierto, setModalAvanzarAbierto] = useState(false);
-  const [modalEditarInicialAbierto, setModalEditarInicialAbierto] = useState(false);
-  const [modalNotaServicioAbierto, setModalNotaServicioAbierto] = useState(false);
-  const [modalCertificadoAbierto, setModalCertificadoAbierto] = useState(false);
+  // Dropdowns personalizados (evita <select> nativos)
+  const [menuPiezaAbierto, setMenuPiezaAbierto] = useState(false);
+  const [menuAvisoAbierto, setMenuAvisoAbierto] = useState(false);
+  const menuPiezaRef = useRef(null);
+  const menuAvisoRef = useRef(null);
 
-  const [toast, setToast] = useState(null);
-  const toastTimeoutRef = useRef(null);
-  const garantiaRef = useRef(null);
-
-  const cargarNotificaciones = useCallback(async () => {
-    try {
-      const data = await apiRequest('/api/notificaciones');
-      setNotificaciones(data.notificaciones || []);
-      setNoLeidas(data.no_leidas || 0);
-    } catch {
-      // Silencioso
+  useEffect(() => {
+    function handleClickOutside(e) {
+      if (menuPiezaRef.current && !menuPiezaRef.current.contains(e.target)) setMenuPiezaAbierto(false);
+      if (menuAvisoRef.current && !menuAvisoRef.current.contains(e.target)) setMenuAvisoAbierto(false);
     }
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  const cargarDetalle = useCallback(
-    async (silencioso = false) => {
-      try {
-        if (!silencioso) setLoading(true);
-        setError(null);
-        const data = await apiRequest(`/api/ordenes/${id}`);
-        const o = data.orden || data;
-        setOrden(o);
-        setImgErrors({});
-
-        if (o.garantia?.dias !== null && o.garantia?.dias !== undefined) {
-          setDiasGarantia(String(o.garantia.dias));
-        } else {
-          setDiasGarantia('');
-        }
-        setTerminosGarantia(o.garantia?.terminos || '');
-
-        if (o.bloqueada || o.estado === 'Entregado') {
-          apiRequest(`/api/ordenes/${id}/certificado`)
-            .then((certRes) => {
-              if (certRes?.certificado?.qr) {
-                setCertificadoQr(certRes.certificado.qr);
-              }
-            })
-            .catch(() => {});
-        } else {
-          setCertificadoQr(null);
-        }
-      } catch (err) {
-        setError(err.message || 'No se pudo cargar la orden solicitada.');
-      } finally {
-        if (!silencioso) setLoading(false);
-      }
-    },
-    [id],
-  );
-
-  useEffect(() => {
-    apiRequest('/api/dashboard')
-      .then((data) => {
-        if (data.indicadores?.activas !== undefined) {
-          setResumenActivas(data.indicadores.activas);
-        }
-      })
-      .catch(() => {});
-    cargarNotificaciones();
-  }, [cargarNotificaciones]);
-
-  useEffect(() => {
-    cargarDetalle();
-  }, [cargarDetalle]);
-
-  useEffect(() => {
-    function handleOutside(e) {
-      if (notifRef.current && !notifRef.current.contains(e.target)) {
-        setNotifAbierto(false);
-      }
-    }
-    document.addEventListener('mousedown', handleOutside);
-    return () => document.removeEventListener('mousedown', handleOutside);
-  }, []);
-
-  const mostrarToast = (titulo, subtitulo = 'Se actualizó la línea del tiempo') => {
-    if (toastTimeoutRef.current) clearTimeout(toastTimeoutRef.current);
-    setToast({ titulo, subtitulo });
-    toastTimeoutRef.current = setTimeout(() => {
-      setToast(null);
-    }, 4500);
-  };
-
-  const handleMarcarLeidas = async (ids) => {
+  /**
+   * Carga el expediente completo de la orden y su historial de avisos al cliente.
+   *
+   * @returns {Promise<void>}
+   */
+  const cargarDetalleOrden = useCallback(async () => {
     try {
-      const data = await apiRequest('/api/notificaciones/leer', {
-        method: 'POST',
-        body: ids ? { ids } : {},
-      });
-      setNotificaciones(data.notificaciones || []);
-      setNoLeidas(data.no_leidas || 0);
-    } catch {
-      // Silencioso
+      setLoading(true);
+      const [resOrden, resAvisos] = await Promise.all([
+        apiRequest(`/api/ordenes/${id}`),
+        apiRequest(`/api/ordenes/${id}/avisos`).catch(() => ({ avisos: [], tipos: [] })),
+      ]);
+
+      const detalle = resOrden.orden || resOrden;
+      setOrden(detalle);
+
+      if (detalle.certificado) {
+        setCertificadoEmitido(detalle.certificado);
+      }
+
+      // Precarga datos de garantía si ya existen en la orden
+      const dias = detalle.garantia?.dias ?? detalle.dias_garantia;
+      const terminos = detalle.garantia?.terminos ?? detalle.terminos_garantia;
+      if (dias !== undefined && dias !== null) {
+        setGarantiaForm((prev) => ({
+          dias_garantia: dias,
+          terminos_garantia: terminos || prev.terminos_garantia,
+        }));
+      }
+
+      setAvisosLista(Array.isArray(resAvisos.avisos) ? resAvisos.avisos : []);
+      const tipos = Array.isArray(resAvisos.tipos) ? resAvisos.tipos : [];
+      setTiposAviso(tipos);
+      if (tipos.length > 0) {
+        setAvisoForm((prev) => (prev.tipo ? prev : { ...prev, tipo: tipos[0] }));
+      }
+    } catch (err) {
+      setError(err.message || 'No se pudo cargar la información de la orden.');
+    } finally {
+      setLoading(false);
     }
+  }, [id]);
+
+  useEffect(() => {
+    cargarDetalleOrden();
+  }, [cargarDetalleOrden]);
+
+  /**
+   * Muestra un mensaje temporal de confirmación en la parte superior del expediente.
+   *
+   * @param {string} texto Mensaje a mostrar.
+   * @returns {void}
+   */
+  const notificarExito = (texto) => {
+    setMensajeOk(texto);
+    setTimeout(() => setMensajeOk(''), 4000);
   };
 
-  const handleGuardarGarantia = async (e) => {
+  /**
+   * Ejecuta la transición lineal hacia el siguiente estado validando nota obligatoria (RF-06).
+   *
+   * @param {React.FormEvent<HTMLFormElement>} e Evento de envío del formulario del modal.
+   * @returns {Promise<void>}
+   */
+  const handleConfirmarCambioEstado = async (e) => {
     e.preventDefault();
-    if (diasGarantia === '' || diasGarantia === null) {
-      mostrarToast('Selecciona los días', 'Elige un plazo de cobertura para guardar la garantía.');
-      return;
-    }
-    if (!terminosGarantia.trim()) {
-      mostrarToast('Faltan términos', 'Los términos de garantía son obligatorios.');
+    const transicion = SIGUIENTE_ETAPA[orden?.estado];
+    if (!transicion) return;
+
+    if (notaEstado.trim().length < 5) {
+      setErrorModal('Debe ingresar una nota descriptiva de al menos 5 caracteres.');
       return;
     }
 
     try {
-      setGuardandoGarantia(true);
-      await apiRequest(`/api/ordenes/${id}/garantia`, {
-        method: 'PUT',
+      setEnviandoEstado(true);
+      setErrorModal('');
+      const res = await apiRequest(`/api/ordenes/${id}/estado`, {
+        method: 'PATCH',
+        body: { estado: transicion.siguiente, nota: notaEstado.trim() },
+      });
+
+      setOrden(res.orden || orden);
+      if (res.certificado) {
+        setCertificadoEmitido(res.certificado);
+      }
+      setModalEstadoAbierto(false);
+      setNotaEstado('');
+      notificarExito(`Orden actualizada a etapa "${transicion.siguiente}".`);
+    } catch (err) {
+      setErrorModal(err.message || 'No se pudo cambiar el estado de la orden.');
+    } finally {
+      setEnviandoEstado(false);
+    }
+  };
+
+  /**
+   * Envía una cotización estructurada al cliente usando el endpoint de avisos.
+   *
+   * @param {React.FormEvent<HTMLFormElement>} e Evento de envío del formulario.
+   * @returns {Promise<void>}
+   */
+  const handleEnviarCotizacion = async (e) => {
+    e.preventDefault();
+    if (!cotConcepto.trim() || !cotCosto.trim()) {
+      setError('Ingresa el nombre de la pieza o servicio y el costo estimado.');
+      return;
+    }
+    const costoNum = Number(cotCosto);
+    if (!Number.isFinite(costoNum) || costoNum < 0) {
+      setError('El costo estimado debe ser mayor o igual a 0.');
+      return;
+    }
+
+    const tipoCotizacion =
+      tiposAviso.find((t) => /cotiz|autoriz/i.test(t)) || tiposAviso[0] || 'requiere_autorizacion';
+
+    const textoCotizacion = [
+      `COTIZACIÓN: ${cotConcepto.trim().toUpperCase()}`,
+      `COSTO ESTIMADO: $${costoNum.toLocaleString('es-MX', { minimumFractionDigits: 2 })} MXN`,
+      cotDetalles.trim() ? `DETALLES: ${cotDetalles.trim().toUpperCase()}` : null,
+      'FAVOR DE CONFIRMAR AUTORIZACIÓN CON EL TALLER PARA INICIAR LA REPARACIÓN.',
+    ]
+      .filter(Boolean)
+      .join(' | ');
+
+    try {
+      setEnviandoCotizacion(true);
+      setError(null);
+      await apiRequest(`/api/ordenes/${id}/avisos`, {
+        method: 'POST',
         body: {
-          dias_garantia: Number(diasGarantia),
-          terminos_garantia: terminosGarantia.trim(),
+          tipo: tipoCotizacion,
+          adicional: textoCotizacion,
+          en_estatus: true,
+          por_correo: cotEnviarCorreo,
         },
       });
-      await cargarDetalle(true);
-      mostrarToast('Garantía guardada', 'Válida al entregar el equipo');
+      setCotConcepto('');
+      setCotCosto('');
+      setCotDetalles('');
+      const resAvisos = await apiRequest(`/api/ordenes/${id}/avisos`).catch(() => ({ avisos: [] }));
+      setAvisosLista(Array.isArray(resAvisos.avisos) ? resAvisos.avisos : []);
+      notificarExito('Cotización publicada en la página del cliente.');
     } catch (err) {
-      mostrarToast('Error al guardar garantía', err.message);
+      setError(err.message || 'No se pudo enviar la cotización al cliente.');
+    } finally {
+      setEnviandoCotizacion(false);
+    }
+  };
+
+  /**
+   * Registra una refacción sustituida en la orden (RF-08).
+   *
+   * @param {React.FormEvent<HTMLFormElement>} e Evento de envío del formulario.
+   * @returns {Promise<void>}
+   */
+  const handleAgregarPieza = async (e) => {
+    e.preventDefault();
+    if (!nuevaPieza.nombre.trim()) {
+      setError('Ingresa el nombre de la pieza o refacción.');
+      return;
+    }
+    try {
+      setGuardandoPieza(true);
+      setError(null);
+      const res = await apiRequest(`/api/ordenes/${id}/refacciones`, {
+        method: 'POST',
+        body: nuevaPieza,
+      });
+      setOrden(res.orden || orden);
+      setNuevaPieza({ nombre: '', tipo: 'original', numero_serie: '' });
+      notificarExito('Refacción registrada en el expediente.');
+    } catch (err) {
+      setError(err.message || 'Error al registrar la refacción.');
+    } finally {
+      setGuardandoPieza(false);
+    }
+  };
+
+  /**
+   * Elimina una refacción registrada antes de cerrar la orden (RF-08).
+   *
+   * @param {number} refaccionId ID de la refacción a eliminar.
+   * @returns {Promise<void>}
+   */
+  const handleEliminarPieza = async (refaccionId) => {
+    try {
+      setError(null);
+      const res = await apiRequest(`/api/ordenes/${id}/refacciones/${refaccionId}`, {
+        method: 'DELETE',
+      });
+      setOrden(res.orden || orden);
+      notificarExito('Refacción eliminada.');
+    } catch (err) {
+      setError(err.message || 'No se pudo eliminar la refacción.');
+    }
+  };
+
+  /**
+   * Sube una o varias fotografías de evidencia para la etapa "despues" (RF-07).
+   *
+   * @param {React.ChangeEvent<HTMLInputElement>} e Evento de selección de archivos.
+   * @returns {Promise<void>}
+   */
+  const handleSubirFotosDespues = async (e) => {
+    const archivos = Array.from(e.target.files || []);
+    if (!archivos.length) return;
+
+    const formData = new FormData();
+    formData.append('tipo', 'despues');
+    archivos.forEach((archivo) => formData.append('fotos', archivo));
+
+    try {
+      setSubiendoFotos(true);
+      setError(null);
+      const res = await apiRequest(`/api/ordenes/${id}/evidencias`, {
+        method: 'POST',
+        body: formData,
+        isFormData: true,
+      });
+      setOrden(res.orden || orden);
+      notificarExito('Evidencia fotográfica de salida cargada correctamente.');
+    } catch (err) {
+      setError(err.message || 'No se pudieron subir las fotografías.');
+    } finally {
+      setSubiendoFotos(false);
+      e.target.value = '';
+    }
+  };
+
+  /**
+   * Guarda los días y términos de cobertura de la garantía (RF-09).
+   *
+   * @param {React.FormEvent<HTMLFormElement>} e Evento de envío del formulario.
+   * @returns {Promise<void>}
+   */
+  const handleGuardarGarantia = async (e) => {
+    e.preventDefault();
+    const dias = Number(garantiaForm.dias_garantia);
+    if (!Number.isFinite(dias) || dias < 0) {
+      setError('Los días de garantía deben ser 0 o mayor.');
+      return;
+    }
+    if (!garantiaForm.terminos_garantia.trim()) {
+      setError('Ingresa los términos y cobertura de la garantía.');
+      return;
+    }
+    try {
+      setGuardandoGarantia(true);
+      setError(null);
+      const res = await apiRequest(`/api/ordenes/${id}/garantia`, {
+        method: 'PUT',
+        body: {
+          dias_garantia: Number(garantiaForm.dias_garantia),
+          terminos_garantia: garantiaForm.terminos_garantia.trim(),
+        },
+      });
+      setOrden(res.orden || orden);
+      notificarExito('Términos de garantía guardados.');
+    } catch (err) {
+      setError(err.message || 'No se pudo guardar la garantía.');
     } finally {
       setGuardandoGarantia(false);
     }
   };
 
-  const handleGuardarPieza = async (piezaData) => {
-    if (modoPieza === 'crear') {
-      await apiRequest(`/api/ordenes/${id}/refacciones`, {
+  /**
+   * Envía un aviso al cliente para mostrarse en el estatus público y/o correo (P10).
+   *
+   * @param {React.FormEvent<HTMLFormElement>} e Evento de envío del formulario.
+   * @returns {Promise<void>}
+   */
+  const handleEnviarAviso = async (e) => {
+    e.preventDefault();
+    if (!avisoForm.tipo) return;
+    try {
+      setEnviandoAviso(true);
+      setError(null);
+      await apiRequest(`/api/ordenes/${id}/avisos`, {
         method: 'POST',
-        body: piezaData,
+        body: {
+          tipo: avisoForm.tipo,
+          adicional: avisoForm.adicional.trim(),
+          en_estatus: avisoForm.en_estatus,
+          por_correo: avisoForm.por_correo,
+        },
       });
-      await cargarDetalle(true);
-      mostrarToast('Pieza agregada', 'Se registró en la línea de tiempo');
-    } else {
-      await apiRequest(`/api/ordenes/${id}/refacciones/${piezaSeleccionada.id}`, {
-        method: 'PUT',
-        body: piezaData,
-      });
-      await cargarDetalle(true);
-      mostrarToast('Pieza actualizada', 'Se guardaron los cambios');
+      setAvisoForm((prev) => ({ ...prev, adicional: '' }));
+      const resAvisos = await apiRequest(`/api/ordenes/${id}/avisos`);
+      setAvisosLista(resAvisos.avisos || []);
+      notificarExito('Aviso enviado y publicado en el estatus del cliente.');
+    } catch (err) {
+      setError(err.message || 'No se pudo enviar el aviso al cliente.');
+    } finally {
+      setEnviandoAviso(false);
     }
   };
 
-  const handleEliminarPieza = async () => {
-    if (!piezaSeleccionada) return;
-    await apiRequest(`/api/ordenes/${id}/refacciones/${piezaSeleccionada.id}`, {
-      method: 'DELETE',
-    });
-    await cargarDetalle(true);
-    mostrarToast('Pieza eliminada', 'Se removió del expediente');
-  };
-
-  const handleSubirFoto = async (formData) => {
-    await apiRequest(`/api/ordenes/${id}/evidencias`, {
-      method: 'POST',
-      body: formData,
-      isFormData: true,
-    });
-    await cargarDetalle(true);
-    mostrarToast('Fotografía subida', 'Se añadió a las evidencias');
-  };
-
-  const handleNotificar = async (datosAviso) => {
-    await apiRequest(`/api/ordenes/${id}/avisos`, {
-      method: 'POST',
-      body: datosAviso,
-    });
-    await cargarDetalle(true);
-    cargarNotificaciones();
-    mostrarToast('Aviso enviado al cliente', 'Notificación registrada con éxito');
-  };
-
-  const handleAvanzarEstado = async ({ estado, nota }) => {
-    await apiRequest(`/api/ordenes/${id}/estado`, {
-      method: 'PATCH',
-      body: { estado, nota },
-    });
-    await cargarDetalle(true);
-    cargarNotificaciones();
-    apiRequest('/api/dashboard')
-      .then((d) => {
-        if (d.indicadores?.activas !== undefined) setResumenActivas(d.indicadores.activas);
-      })
-      .catch(() => {});
-    mostrarToast(`Estado actualizado a ${estado}`, 'Se actualizó la línea del tiempo');
-  };
-
-  const handleGuardarEstadoInicial = async (datosIniciales) => {
-    await apiRequest(`/api/ordenes/${id}/estado-inicial`, {
-      method: 'PATCH',
-      body: datosIniciales,
-    });
-    await cargarDetalle(true);
-    mostrarToast('Estado inicial actualizado', 'Se actualizaron la falla y accesorios');
-  };
-
-  const handleAbrirLightbox = (index) => {
-    setFotoActualIndex(index);
-    setModalFotoAbierto(true);
-  };
-
-  const formatearFechaHora = (fechaStr) => {
-    if (!fechaStr) return '';
-    return new Date(fechaStr)
-      .toLocaleDateString('es-MX', {
-        day: 'numeric',
-        month: 'short',
-        hour: '2-digit',
-        minute: '2-digit',
-      })
-      .replace(',', ' ·');
-  };
-
-  const formatearFechaSoloDia = (fechaStr) => {
-    if (!fechaStr) return '';
-    return new Date(fechaStr).toLocaleDateString('es-MX', {
-      day: '2-digit',
-      month: 'short',
-      year: 'numeric',
-    });
-  };
-
-  const todasEvidencias = [
-    ...(orden?.evidencias?.antes || []),
-    ...(orden?.evidencias?.despues || []),
-  ];
-
-  const indiceEstadoActual = orden ? ESTADOS_ORDEN.indexOf(orden.estado) : -1;
-  const siguienteEstado =
-    indiceEstadoActual >= 0 && indiceEstadoActual < ESTADOS_ORDEN.length - 1
-      ? ESTADOS_ORDEN[indiceEstadoActual + 1]
-      : null;
-
-  const esBloqueada = Boolean(orden?.bloqueada || orden?.estado === 'Entregado');
-  const puedeAgregarPieza =
-    !esBloqueada && (orden?.estado === 'Diagnóstico' || orden?.estado === 'Reparación');
-  const esRecienCreada = Boolean(
-    orden?.estado === 'Recibido' &&
-      (orden.historial?.length <= 1 || location.state?.recienCreada),
-  );
-
-  const menuTaller = [
-    { label: 'Inicio', icon: Home, path: '/dashboard' },
-    {
-      label: 'Órdenes',
-      icon: ClipboardList,
-      path: '/ordenes',
-      badge: resumenActivas > 0 ? resumenActivas : null,
-      activo: true,
-    },
-    { label: 'Nueva orden', icon: Plus, path: '/ordenes/nueva' },
-  ];
-
-  const menuRegistros = [
-    { label: 'Clientes', icon: Users, path: '/clientes' },
-    { label: 'Dispositivos', icon: Smartphone, path: '/dispositivos' },
-    { label: 'Certificados', icon: FileCheck, path: '/certificados' },
-  ];
-
-  const nombreUsuario = user?.nombre || user?.email || 'Personal del taller';
-  const subtituloUsuario = user?.email || 'Personal del taller';
-  const inicialesUsuario =
-    nombreUsuario
-      .split(' ')
-      .filter(Boolean)
-      .slice(0, 2)
-      .map((p) => p[0])
-      .join('')
-      .toUpperCase() || 'IF';
-
   if (loading) {
     return (
-      <div className="min-h-screen bg-[#F4F7FB] flex items-center justify-center font-sans text-slate-500 text-xs">
-        <div className="flex flex-col items-center gap-3">
-          <div className="w-8 h-8 border-2 border-[#2452BF]/20 border-t-[#2452BF] rounded-full animate-spin" />
-          <span className="font-mono">Cargando expediente de la orden...</span>
-        </div>
+      <div className="min-h-screen bg-[#F4F7FB] flex items-center justify-center text-slate-500 font-mono text-xs">
+        Cargando expediente de la orden...
       </div>
     );
   }
 
-  if (error || !orden) {
+  if (error && !orden) {
     return (
-      <div className="min-h-screen bg-[#F4F7FB] flex flex-col items-center justify-center p-6 text-center font-sans">
-        <AlertCircle className="w-12 h-12 text-rose-500 mb-3" />
-        <h2 className="text-base font-bold text-slate-900 mb-1">Expediente no disponible</h2>
-        <p className="text-xs text-slate-500 mb-6 max-w-sm">
-          {error || 'La orden especificada no existe.'}
-        </p>
-        <Link
-          to="/dashboard"
-          className="px-5 py-2.5 rounded-xl bg-[#0D1B3E] hover:bg-[#12284A] text-white text-xs font-semibold shadow-sm transition-all"
-        >
-          Volver al Dashboard
+      <div className="min-h-screen bg-[#F4F7FB] flex flex-col items-center justify-center p-6 text-center">
+        <AlertCircle className="w-10 h-10 text-rose-500 mb-2" />
+        <p className="text-sm font-bold text-slate-800 mb-1">Ocurrió un problema</p>
+        <p className="text-xs text-slate-500 mb-4">{error}</p>
+        <Link to="/ordenes" className="px-4 py-2 rounded-xl bg-[#0D1B3E] text-white text-xs font-semibold">
+          Volver a Órdenes
         </Link>
       </div>
     );
   }
 
-  const disp = orden.dispositivo || {};
-  const cliente = orden.cliente || {};
-  const garantiaDias = orden.garantia?.dias ?? 0;
-  const garantiaRestantes = orden.garantia?.dias_restantes ?? 0;
-  const garantiaVigente = orden.garantia?.estado === 'Vigente';
-  const garantiaPorcentaje =
-    garantiaDias > 0 ? Math.min(100, Math.max(0, (garantiaRestantes / garantiaDias) * 100)) : 0;
+  // Reglas de visibilidad progresiva según la etapa actual
+  const indiceEstado = ESTADOS.indexOf(orden?.estado);
+  const esDiagnostico = orden?.estado === 'Diagnóstico';
+  const esReparacion = orden?.estado === 'Reparación';
+  const esPruebas = orden?.estado === 'Pruebas';
+  const esEntregado = orden?.estado === 'Entregado';
+  const mostrarCotizacion = esDiagnostico;
+  const mostrarRefacciones = indiceEstado >= 2; // Desde Reparación en adelante
+  const puedeEditarRefacciones = esReparacion;
+  const mostrarAvisos = indiceEstado >= 1 && !esEntregado; // Diagnóstico, Reparación y Pruebas
+  const mostrarEvidenciasDespues = indiceEstado >= 3; // Desde Pruebas en adelante
+  const puedeSubirDespues = esPruebas;
+  const mostrarGarantia = indiceEstado >= 3; // En Pruebas y solo lectura en Entregado
+  const puedeEditarGarantia = esPruebas;
+  const puedeAvisarListo = esPruebas || esEntregado;
+  const tiposAvisoDisponibles = tiposAviso.filter((t) => t !== 'listo_para_recoger' || puedeAvisarListo);
+
+  const transicionActual = SIGUIENTE_ETAPA[orden?.estado] || null;
+  const fotosAntes = obtenerFotosEtapa(orden?.evidencias, 'antes');
+  const fotosDespues = obtenerFotosEtapa(orden?.evidencias, 'despues');
+  const tieneGarantiaGuardada = Boolean(
+    (orden?.garantia?.terminos || orden?.terminos_garantia) &&
+      (orden?.garantia?.dias !== undefined || orden?.dias_garantia !== undefined),
+  );
+  const tokenEstatus = obtenerTokenEstatus(orden);
+  const tokenCertificado =
+    certificadoEmitido?.token_uuid ||
+    certificadoEmitido?.token ||
+    orden?.certificado?.token_uuid ||
+    orden?.certificado?.token ||
+    orden?.token_certificado;
 
   return (
-    <div className="min-h-screen bg-[#F4F7FB] text-[#0A0D12] flex flex-col lg:flex-row font-sans">
-      {/* BARRA LATERAL IZQUIERDA (ESCRITORIO) */}
-      <aside className="hidden lg:flex w-64 bg-[#0D1B3E] text-slate-300 flex-col justify-between shrink-0 border-r border-slate-800">
-        <div>
-          <Link to="/dashboard" className="p-6 flex items-center gap-3 border-b border-white/10">
-            <div className="w-9 h-9 rounded-xl bg-[#2452BF] flex items-center justify-center text-white shadow-sm">
-              <Wrench className="w-5 h-5" />
-            </div>
-            <span className="font-bold text-white text-lg tracking-tight">InfoFIX</span>
-          </Link>
+    <div className="min-h-screen bg-[#F4F7FB] text-[#0B0D12] flex flex-col lg:flex-row font-sans">
+      <TallerSidebar />
 
-          <div className="p-4 space-y-6">
-            <div className="space-y-1">
-              <p className="px-3 text-[10px] font-mono uppercase tracking-wider text-slate-400 mb-2 font-bold">
-                TALLER
-              </p>
-              {menuTaller.map((item) => {
-                const Icon = item.icon;
-                return (
-                  <Link
-                    key={item.label}
-                    to={item.path}
-                    className={`flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-medium transition-all ${
-                      item.activo
-                        ? 'bg-white/10 text-white font-semibold shadow-xs'
-                        : 'text-slate-400 hover:text-white hover:bg-white/5'
-                    }`}
-                  >
-                    <div className="flex items-center gap-3">
-                      <Icon className="w-4 h-4" />
-                      <span>{item.label}</span>
-                    </div>
-                    {item.badge ? (
-                      <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-[#2452BF] text-white">
-                        {item.badge}
-                      </span>
-                    ) : null}
-                  </Link>
-                );
-              })}
-            </div>
-
-            <div className="space-y-1">
-              <p className="px-3 text-[10px] font-mono uppercase tracking-wider text-slate-400 mb-2 font-bold">
-                REGISTROS
-              </p>
-              {menuRegistros.map((item) => {
-                const Icon = item.icon;
-                return (
-                  <Link
-                    key={item.label}
-                    to={item.path}
-                    className="flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-medium text-slate-400 hover:text-white hover:bg-white/5 transition-all"
-                  >
-                    <div className="flex items-center gap-3">
-                      <Icon className="w-4 h-4" />
-                      <span>{item.label}</span>
-                    </div>
-                  </Link>
-                );
-              })}
-            </div>
-          </div>
-        </div>
-
-        <div className="p-4 border-t border-white/10 flex items-center justify-between">
-          <div className="flex items-center gap-3 overflow-hidden">
-            <div className="w-9 h-9 rounded-full bg-[#12204A] border border-blue-400/30 text-blue-200 font-bold text-xs flex items-center justify-center shrink-0">
-              {inicialesUsuario}
-            </div>
-            <div className="overflow-hidden">
-              <p className="text-xs font-bold text-white truncate">{nombreUsuario}</p>
-              <p className="text-[10px] text-slate-400 font-mono truncate">{subtituloUsuario}</p>
-            </div>
-          </div>
-          <button
-            onClick={() => {
-              logout();
-              navigate('/login');
-            }}
-            className="p-2 text-slate-400 hover:text-rose-400 rounded-lg hover:bg-white/5 transition-colors cursor-pointer"
-            title="Cerrar sesión"
-          >
-            <LogOut className="w-4 h-4" />
-          </button>
-        </div>
-      </aside>
-
-      {/* CONTENIDO PRINCIPAL */}
       <div className="flex-1 flex flex-col min-w-0">
-        {/* Cabecera móvil (P7 web en celular) */}
-        <header className="lg:hidden bg-[#0D1B3E] text-white px-4 py-3.5 sticky top-0 z-20 space-y-1">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <button
-                type="button"
-                onClick={() => navigate('/dashboard')}
-                className="p-1.5 rounded-lg bg-white/10 text-white shrink-0"
-              >
-                <ArrowLeft className="w-4 h-4" />
-              </button>
-              <div className="min-w-0">
-                <p className="font-mono text-sm font-bold truncate">{orden.folio}</p>
-                <p className="text-[11px] text-slate-300 truncate">
-                  {disp.marca} {disp.modelo} · {cliente.nombre_completo}
-                </p>
-              </div>
-            </div>
-            <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-[#2452BF] text-white shrink-0">
-              {orden.estado}
-            </span>
-          </div>
-          <p className="text-[10px] font-mono text-slate-300 pl-9">
-            Paso {indiceEstadoActual + 1} de {ESTADOS_ORDEN.length} · {orden.estado}
-          </p>
-        </header>
-
-        {/* Cabecera superior escritorio */}
-        <header className="hidden lg:flex bg-white border-b border-slate-200 px-6 py-3.5 sticky top-0 z-20 items-center justify-between">
-          <nav className="flex items-center gap-1.5 text-xs text-slate-500 font-medium">
-            <Link to="/dashboard" className="hover:text-slate-900 transition-colors">
-              Órdenes
-            </Link>
-            <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
-            <span className="font-mono text-slate-800 font-semibold">{orden.folio}</span>
-          </nav>
-
+        {/* Barra superior fija */}
+        <header className="bg-white border-b border-slate-200 px-6 lg:px-8 py-3.5 sticky top-0 z-20 flex flex-wrap items-center justify-between gap-3 shadow-sm">
           <div className="flex items-center gap-3">
-            <div className="relative w-72">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                placeholder="Buscar por folio, cliente, teléfono o IMEI"
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && e.target.value.trim().length >= 3) {
-                    navigate(`/dashboard?q=${encodeURIComponent(e.target.value.trim())}`);
-                  }
-                }}
-                className="w-full pl-9 pr-3.5 py-1.5 rounded-xl border border-slate-200 bg-slate-50/70 focus:bg-white text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#2452BF] transition-all"
-              />
+            <Link
+              to="/ordenes"
+              className="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 transition-colors"
+              title="Volver a órdenes"
+            >
+              <ArrowLeft className="w-4 h-4" />
+            </Link>
+            <div>
+              <h1 className="text-sm font-bold text-[#0D1B3E] tracking-tight">
+                Expediente:{' '}
+                <span className="font-mono text-[#24529F]">{orden?.folio || '—'}</span>
+              </h1>
+              <p className="text-[11px] text-slate-500">
+                Etapa actual: <strong className="text-[#0B0D12]">{orden?.estado}</strong>
+              </p>
             </div>
+          </div>
 
-            <div className="relative" ref={notifRef}>
+          <div className="flex flex-wrap items-center gap-2">
+            <Link
+              to={`/ordenes/${orden.id}/nota`}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold transition-all"
+              title="Reimprimir nota de recepción con QR"
+            >
+              <Printer className="w-3.5 h-3.5" />
+              <span>Nota QR</span>
+            </Link>
+
+            {tokenEstatus && (
+              <a
+                href={`/estatus/${tokenEstatus}`}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold transition-all"
+                title="Abrir vista pública que ve el cliente al escanear su QR"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                <span>Estatus cliente</span>
+              </a>
+            )}
+
+            {transicionActual && (
               <button
                 type="button"
                 onClick={() => {
-                  setNotifAbierto((v) => !v);
-                  cargarNotificaciones();
+                  setErrorModal('');
+                  setNotaEstado('');
+                  setModalEstadoAbierto(true);
                 }}
-                className="p-2 rounded-xl text-slate-500 hover:text-slate-800 hover:bg-slate-100 transition-colors relative cursor-pointer"
-                title="Notificaciones del taller"
+                className={`px-4 py-2 rounded-xl text-white text-xs font-semibold shadow-sm transition-all cursor-pointer ${
+                  transicionActual.siguiente === 'Entregado'
+                    ? 'bg-emerald-600 hover:bg-emerald-700'
+                    : 'bg-[#24529F] hover:bg-[#1d4280]'
+                }`}
               >
-                <Bell className="w-4 h-4" />
-                {noLeidas > 0 && (
-                  <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-[#24529F] ring-2 ring-white" />
-                )}
+                {transicionActual.boton} ➔
               </button>
-
-              {notifAbierto && (
-                <div className="absolute right-0 mt-2 w-80 bg-white rounded-2xl shadow-2xl border border-slate-200 z-40 overflow-hidden">
-                  <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between">
-                    <span className="text-xs font-bold text-slate-900">
-                      Notificaciones {noLeidas > 0 ? `(${noLeidas})` : ''}
-                    </span>
-                    {noLeidas > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => handleMarcarLeidas()}
-                        className="text-[11px] font-semibold text-[#24529F] hover:underline cursor-pointer"
-                      >
-                        Marcar como leídas
-                      </button>
-                    )}
-                  </div>
-                  <div className="max-h-64 overflow-y-auto divide-y divide-slate-100">
-                    {notificaciones.length === 0 ? (
-                      <p className="p-5 text-center text-xs text-slate-400">Sin notificaciones recientes.</p>
-                    ) : (
-                      notificaciones.slice(0, 6).map((n) => (
-                        <div
-                          key={n.id}
-                          onClick={() => {
-                            if (!n.leida) handleMarcarLeidas([n.id]);
-                            if (n.orden_id) {
-                              setNotifAbierto(false);
-                              navigate(`/ordenes/${n.orden_id}`);
-                            }
-                          }}
-                          className={`px-4 py-3 text-xs hover:bg-slate-50 cursor-pointer ${
-                            !n.leida ? 'bg-blue-50/30' : ''
-                          }`}
-                        >
-                          <p className="font-semibold text-slate-900">{n.mensaje}</p>
-                          <p className="text-[10px] text-slate-400 font-mono mt-0.5">
-                            {formatearFechaHora(n.fecha)}
-                          </p>
-                        </div>
-                      ))
-                    )}
-                  </div>
-                </div>
-              )}
-            </div>
+            )}
           </div>
         </header>
 
-        {/* Cuerpo del expediente */}
-        <div className="p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto w-full space-y-6">
-          {/* Acciones rápidas en móvil (P7 móvil) */}
-          {!esBloqueada && (
-            <div className="lg:hidden space-y-3">
-              {siguienteEstado && (
-                <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3 shadow-xs">
-                  <div>
-                    <h2 className="text-xs font-bold text-slate-900">Siguiente paso</h2>
-                    <p className="text-[11px] text-slate-500 mt-0.5">
-                      Cuando termines esta etapa, avanza la orden a {siguienteEstado} y escribe la nota técnica.
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setModalAvanzarAbierto(true)}
-                    className="w-full py-2.5 rounded-xl bg-[#0D1B3E] text-white text-xs font-semibold flex items-center justify-center gap-1.5"
-                  >
-                    <span>Avanzar a {siguienteEstado}</span>
-                    <ArrowRight className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              )}
-
-              <div className="grid grid-cols-2 gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => setModalSubirFotoAbierto(true)}
-                  className="bg-white border border-slate-200 rounded-xl p-3 flex items-center gap-2 text-xs font-semibold text-slate-800"
-                >
-                  <Camera className="w-4 h-4 text-[#2452BF]" />
-                  <span>Subir foto</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={!puedeAgregarPieza}
-                  onClick={() => {
-                    setPiezaSeleccionada(null);
-                    setModoPieza('crear');
-                    setModalPiezaAbierto(true);
-                  }}
-                  className="bg-white border border-slate-200 rounded-xl p-3 flex items-center gap-2 text-xs font-semibold text-slate-800 disabled:opacity-50"
-                >
-                  <Package className="w-4 h-4 text-[#2452BF]" />
-                  <span>Agregar pieza</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => garantiaRef.current?.scrollIntoView({ behavior: 'smooth' })}
-                  className="bg-white border border-slate-200 rounded-xl p-3 flex items-center gap-2 text-xs font-semibold text-slate-800"
-                >
-                  <ShieldCheck className="w-4 h-4 text-[#2452BF]" />
-                  <span>Garantía</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setModalNotificarAbierto(true)}
-                  className="bg-white border border-slate-200 rounded-xl p-3 flex items-center gap-2 text-xs font-semibold text-slate-800"
-                >
-                  <Send className="w-4 h-4 text-[#2452BF]" />
-                  <span>Notificar</span>
-                </button>
+        <main className="p-6 lg:p-8 max-w-6xl mx-auto w-full space-y-6">
+          {/* Alertas de error o confirmación */}
+          {error && (
+            <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{error}</span>
               </div>
-            </div>
-          )}
-
-          {/* Fila principal del título y acciones (escritorio) */}
-          <div className="hidden lg:flex flex-row items-center justify-between gap-4">
-            <div>
-              <div className="flex items-center gap-3 flex-wrap">
-                <h1 className="text-2xl font-black text-slate-900 font-mono tracking-tight">
-                  {orden.folio}
-                </h1>
-
-                <span
-                  className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold ${
-                    orden.estado === 'Recibido'
-                      ? 'bg-[#E1ECF8] text-[#2452BF]'
-                      : orden.estado === 'Diagnóstico'
-                        ? 'bg-[#E1ECF8] text-[#12204A]'
-                        : orden.estado === 'Reparación'
-                          ? 'bg-[#2452BF] text-white'
-                          : orden.estado === 'Pruebas'
-                            ? 'bg-[#081833] text-white'
-                            : 'bg-[#E3F4EC] text-[#1F8A5B]'
-                  }`}
-                >
-                  <span className="w-1.5 h-1.5 rounded-full bg-current" />
-                  {orden.estado}
-                </span>
-
-                {esBloqueada && (
-                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-slate-200 text-slate-700">
-                    <Lock className="w-3 h-3 text-slate-600" />
-                    Orden bloqueada
-                  </span>
-                )}
-              </div>
-
-              <p className="text-xs text-slate-500 mt-1 font-mono">
-                {disp.marca} {disp.modelo}
-                {disp.color ? ` · ${disp.color}` : ''} · recibido{' '}
-                {formatearFechaHora(orden.fecha_recepcion)}
-              </p>
-            </div>
-
-            <div className="flex items-center gap-2.5 flex-wrap">
-              {!esBloqueada ? (
-                <>
-                  <button
-                    onClick={() => setModalNotaServicioAbierto(true)}
-                    className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold shadow-xs transition-all active:scale-95 cursor-pointer"
-                  >
-                    <Printer className="w-3.5 h-3.5 text-slate-500" />
-                    <span>Imprimir nota (QR)</span>
-                  </button>
-
-                  <button
-                    onClick={() => setModalNotificarAbierto(true)}
-                    className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold shadow-xs transition-all active:scale-95 cursor-pointer"
-                  >
-                    <Send className="w-3.5 h-3.5 text-slate-500" />
-                    <span>Notificar</span>
-                  </button>
-
-                  {siguienteEstado && (
-                    <button
-                      onClick={() => setModalAvanzarAbierto(true)}
-                      className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#0D1B3E] hover:bg-[#12284A] text-white text-xs font-semibold shadow-sm transition-all active:scale-95 cursor-pointer"
-                    >
-                      <span>Avanzar a {siguienteEstado}</span>
-                      <ArrowRight className="w-3.5 h-3.5" />
-                    </button>
-                  )}
-                </>
-              ) : (
-                <button
-                  onClick={() => setModalCertificadoAbierto(true)}
-                  className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#0D1B3E] hover:bg-[#12284A] text-white text-xs font-semibold shadow-sm transition-all active:scale-95 cursor-pointer"
-                >
-                  <ShieldCheck className="w-4 h-4 text-emerald-400" />
-                  <span>Ver certificado</span>
-                </button>
-              )}
-            </div>
-          </div>
-
-          {/* Banners informativos */}
-          {esRecienCreada && !esBloqueada && (
-            <div className="p-4 rounded-2xl bg-[#E6F4EA] border border-emerald-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
-              <div className="flex items-center gap-3">
-                <div className="w-8 h-8 rounded-full bg-emerald-600 text-white flex items-center justify-center shrink-0">
-                  <Check className="w-4 h-4" />
-                </div>
-                <div>
-                  <p className="text-xs font-bold text-emerald-950">Orden {orden.folio} creada</p>
-                  <p className="text-[11px] text-emerald-800">
-                    Imprime la nota de servicio y entrégala al cliente: con su QR podrá consultar el estatus.
-                  </p>
-                </div>
-              </div>
-              <button
-                onClick={() => setModalNotaServicioAbierto(true)}
-                className="px-3.5 py-1.5 rounded-xl bg-[#0D1B3E] hover:bg-[#12284A] text-white text-xs font-semibold shadow-xs shrink-0 self-start sm:self-auto transition-all cursor-pointer"
-              >
-                Imprimir nota (QR)
+              <button type="button" onClick={() => setError(null)} className="cursor-pointer">
+                <X className="w-4 h-4" />
               </button>
             </div>
           )}
 
-          {esBloqueada && (
-            <div className="p-4 rounded-2xl bg-[#0D1B3E] text-white flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-md">
-              <div className="flex items-center gap-3">
-                <div className="w-8 h-8 rounded-xl bg-white/10 text-white flex items-center justify-center shrink-0 border border-white/10">
-                  <Lock className="w-4 h-4" />
-                </div>
-                <div>
-                  <p className="text-xs font-bold text-white tracking-wide">
-                    Esta orden ya se entregó y está bloqueada
-                  </p>
-                  <p className="text-[11px] text-slate-300">
-                    Fotos, piezas y garantía ya no se pueden modificar para que el certificado no cambie.
-                  </p>
-                </div>
-              </div>
-              <button
-                onClick={() => setModalCertificadoAbierto(true)}
-                className="px-3.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white border border-white/20 text-xs font-semibold shadow-xs shrink-0 self-start sm:self-auto transition-all cursor-pointer"
-              >
-                Ver certificado
-              </button>
+          {mensajeOk && (
+            <div className="p-3.5 rounded-xl bg-emerald-600 border border-emerald-700 text-white text-xs font-medium flex items-center gap-2 shadow-md">
+              <CheckCircle2 className="w-4 h-4 shrink-0 text-white" />
+              <span>{mensajeOk}</span>
             </div>
           )}
 
-          {/* Stepper horizontal (escritorio) */}
-          <div className="hidden lg:block bg-white border border-slate-200 rounded-2xl p-6 shadow-xs overflow-x-auto">
-            <div className="flex items-center justify-between min-w-[620px] relative">
-              {ESTADOS_ORDEN.map((etapa, idx) => {
-                const etapaIdx = ESTADOS_ORDEN.indexOf(etapa);
-                const actualIdx = ESTADOS_ORDEN.indexOf(orden.estado);
-                const isCompleted = orden.estado === 'Entregado' ? etapaIdx <= actualIdx : etapaIdx < actualIdx;
-                const isCurrent = orden.estado !== 'Entregado' && etapaIdx === actualIdx;
-
-                const evento = orden.historial?.find((h) => h.tipo === 'estado' && h.estado === etapa);
-                const subtexto = isCompleted
-                  ? evento?.fecha
-                    ? formatearFechaHora(evento.fecha)
-                    : 'completado'
-                  : isCurrent
-                    ? 'en curso'
-                    : etapa === 'Entregado'
-                      ? 'genera certificado'
-                      : 'pendiente';
-
+          {/* Stepper visual de las 5 etapas (RF-06) */}
+          <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm">
+            <div className="grid grid-cols-5 gap-2">
+              {ESTADOS.map((etapa, idx) => {
+                const completada = idx < indiceEstado || (esEntregado && etapa === 'Entregado');
+                const actual = idx === indiceEstado && !esEntregado;
                 return (
-                  <div key={etapa} className="flex-1 flex items-center relative">
-                    <div className="flex items-center gap-3 relative z-10">
-                      <div
-                        className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-mono font-bold transition-all shadow-xs ${
-                          isCompleted
-                            ? 'bg-[#0D1B3E] text-white'
-                            : isCurrent
-                              ? 'border-2 border-[#2452BF] text-[#2452BF] bg-white ring-4 ring-blue-50'
-                              : 'border border-slate-300 text-slate-400 bg-slate-50'
-                        }`}
-                      >
-                        {isCompleted ? <Check className="w-4 h-4" /> : idx + 1}
-                      </div>
-
-                      <div>
-                        <p
-                          className={`text-xs tracking-tight ${
-                            isCompleted || isCurrent ? 'font-bold text-slate-900' : 'text-slate-400 font-medium'
-                          }`}
-                        >
-                          {etapa}
-                        </p>
-                        <p className="text-[10px] text-slate-400 font-mono">{subtexto}</p>
-                      </div>
-                    </div>
-
-                    {idx < ESTADOS_ORDEN.length - 1 && (
-                      <div
-                        className={`flex-1 h-0.5 mx-3 ${
-                          idx < actualIdx ? 'bg-[#0D1B3E]' : 'bg-slate-200'
-                        }`}
-                      />
-                    )}
+                  <div key={etapa} className="flex flex-col items-center text-center gap-1.5">
+                    <div
+                      className={`w-full h-1.5 rounded-full transition-colors ${
+                        completada
+                          ? 'bg-emerald-500'
+                          : actual
+                            ? 'bg-[#24529F]'
+                            : 'bg-slate-200'
+                      }`}
+                    />
+                    <span
+                      className={`text-[11px] font-semibold ${
+                        actual
+                          ? 'text-[#0D1B3E]'
+                          : completada
+                            ? 'text-emerald-700'
+                            : 'text-slate-400'
+                      }`}
+                    >
+                      {etapa}
+                    </span>
                   </div>
                 );
               })}
             </div>
           </div>
 
-          {/* CUADRÍCULA DE DOS COLUMNAS */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-            {/* COLUMNA IZQUIERDA */}
-            <div className="lg:col-span-7 space-y-6">
-              {/* 1. Línea de tiempo inmutable */}
-              <section className="bg-white border border-slate-200 rounded-2xl p-6 shadow-xs space-y-5">
-                <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-                  <h2 className="text-sm font-bold text-slate-900 tracking-tight">Línea de tiempo</h2>
-                  <span className="text-[10px] font-mono text-slate-400">
-                    {esBloqueada ? 'Solo lectura' : 'Eventos inmutables'}
-                  </span>
+          {/* Banner destacado cuando la orden ya fue entregada y certificada */}
+          {esEntregado && (
+            <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="flex items-start gap-3">
+                <div className="w-10 h-10 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
+                  <ShieldCheck className="w-5 h-5" />
                 </div>
-
-                <div className="space-y-4">
-                  {orden.historial && orden.historial.length > 0 ? (
-                    [...orden.historial].reverse().map((item, i) => {
-                      const esActual = i === 0;
-                      return (
-                        <div key={item.id || i} className="flex items-start gap-3.5">
-                          <div
-                            className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 mt-0.5 text-xs shadow-xs ${
-                              esActual
-                                ? 'bg-[#0D1B3E] text-white'
-                                : 'bg-blue-50 text-[#2452BF] border border-blue-100'
-                            }`}
-                          >
-                            {item.estado === 'Recibido' && <Clock className="w-3.5 h-3.5" />}
-                            {item.estado === 'Diagnóstico' && <Search className="w-3.5 h-3.5" />}
-                            {item.estado === 'Reparación' && <Wrench className="w-3.5 h-3.5" />}
-                            {item.estado === 'Pruebas' && <Clock className="w-3.5 h-3.5" />}
-                            {item.estado === 'Entregado' && <Check className="w-3.5 h-3.5" />}
-                          </div>
-
-                          <div className="flex-1 space-y-1.5">
-                            <div className="flex items-center justify-between">
-                              <div className="flex items-center gap-2">
-                                <span className="text-xs font-bold text-slate-900">{item.estado}</span>
-                                {esActual && (
-                                  <span className="px-2 py-0.2 rounded-full bg-blue-100 text-[#2452BF] text-[9px] font-mono font-bold uppercase">
-                                    Actual
-                                  </span>
-                                )}
-                              </div>
-                              <span className="text-[10px] font-mono text-slate-400">
-                                {formatearFechaHora(item.fecha)}
-                              </span>
-                            </div>
-
-                            <div className="p-3 rounded-xl bg-slate-50 border border-slate-100 text-xs text-slate-700 leading-relaxed font-sans">
-                              {item.nota}
-                            </div>
-
-                            <p className="text-[10px] text-slate-400 font-mono">
-                              por {item.usuario || orden.tecnico?.nombre || 'Personal del taller'}
-                            </p>
-                          </div>
-                        </div>
-                      );
-                    })
-                  ) : (
-                    <p className="text-xs text-slate-400 italic py-2">Sin registros de auditoría.</p>
-                  )}
+                <div>
+                  <h2 className="text-sm font-bold text-emerald-950">
+                    Orden finalizada y certificada
+                  </h2>
+                  <p className="text-xs text-emerald-800 mt-0.5">
+                    El expediente está cerrado en modo solo lectura. Puedes imprimir el certificado Media Carta o abrir la verificación pública.
+                  </p>
                 </div>
-              </section>
+              </div>
+              {tokenCertificado && (
+                <div className="flex items-center gap-2 shrink-0">
+                  <Link
+                    to={`/certificados/${tokenCertificado}`}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white border border-emerald-300 text-emerald-900 hover:bg-emerald-100 text-xs font-semibold transition-all"
+                  >
+                    <Printer className="w-3.5 h-3.5" />
+                    Imprimir Media Carta
+                  </Link>
+                  <a
+                    href={`/verificar/${tokenCertificado}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold transition-all"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    Verificar QR
+                  </a>
+                </div>
+              )}
+            </div>
+          )}
 
-              {/* 2. Estado inicial (RF-05) - solo editable en Recibido */}
-              {orden.estado === 'Recibido' && (
-                <section className="bg-white border border-slate-200 rounded-2xl p-6 shadow-xs space-y-4">
-                  <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-                    <div className="flex items-center gap-2">
-                      <h2 className="text-sm font-bold text-slate-900 tracking-tight">Estado inicial</h2>
-                      <span className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-blue-50 text-[#2452BF] font-semibold">
-                        RF-05
-                      </span>
-                    </div>
-                    {!esBloqueada && (
-                      <button
-                        onClick={() => setModalEditarInicialAbierto(true)}
-                        className="px-3 py-1 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold shadow-xs transition-colors cursor-pointer"
-                      >
-                        Editar
-                      </button>
+          {/* Checklist previo en etapa Pruebas para recordar requisitos de entrega */}
+          {orden?.estado === 'Pruebas' && (
+            <div className="bg-blue-50/70 border border-blue-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+              <span className="font-semibold text-[#0D1B3E]">
+                Requisitos obligatorios antes de entregar y emitir certificado:
+              </span>
+              <div className="flex flex-wrap items-center gap-4">
+                <span className={`inline-flex items-center gap-1.5 font-medium ${fotosDespues.length > 0 ? 'text-emerald-700' : 'text-amber-700'}`}>
+                  {fotosDespues.length > 0 ? <CheckCircle2 className="w-4 h-4" /> : <Clock className="w-4 h-4" />}
+                  Foto de salida ({fotosDespues.length}/5)
+                </span>
+                <span className={`inline-flex items-center gap-1.5 font-medium ${tieneGarantiaGuardada ? 'text-emerald-700' : 'text-amber-700'}`}>
+                  {tieneGarantiaGuardada ? <CheckCircle2 className="w-4 h-4" /> : <Clock className="w-4 h-4" />}
+                  Garantía registrada
+                </span>
+              </div>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
+            {/* ================= COLUMNA IZQUIERDA (2/3) ================= */}
+            <div className="lg:col-span-2 space-y-6">
+              {/* 1. Información del Servicio y Dispositivo (Siempre visible) */}
+              <section className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm space-y-4">
+                <h2 className="font-bold text-sm text-[#0B0D12] border-b border-slate-100 pb-3">
+                  Información del Servicio y Dispositivo
+                </h2>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+                  <div>
+                    <span className="text-slate-400 font-mono block uppercase text-[10px]">Cliente</span>
+                    <strong className="text-slate-800 text-sm">
+                      {orden?.cliente?.nombre_completo || '—'}
+                    </strong>
+                    <p className="text-slate-500 font-mono">{orden?.cliente?.telefono || '—'}</p>
+                    {orden?.cliente?.email && (
+                      <p className="text-slate-400 text-[11px]">{orden.cliente.email}</p>
                     )}
                   </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
-                    <div>
-                      <span className="text-[10px] font-mono text-slate-400 uppercase font-bold block mb-1">
-                        FALLA REPORTADA
-                      </span>
-                      <p className="text-slate-800 leading-relaxed">{orden.falla_reportada}</p>
-                    </div>
-
-                    <div>
-                      <span className="text-[10px] font-mono text-slate-400 uppercase font-bold block mb-1">
-                        CONDICIÓN FÍSICA
-                      </span>
-                      <p className="text-slate-800 leading-relaxed">{orden.condicion_fisica}</p>
-                    </div>
-                  </div>
-
-                  <div className="space-y-1.5 pt-1">
-                    <span className="text-[10px] font-mono text-slate-400 uppercase font-bold block">
-                      ACCESORIOS RECIBIDOS
-                    </span>
-                    <div className="flex flex-wrap gap-2">
-                      {Array.isArray(orden.accesorios) && orden.accesorios.length > 0 ? (
-                        orden.accesorios.map((acc, i) => (
-                          <span
-                            key={i}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-50/60 border border-blue-100 text-blue-900 text-xs font-semibold"
-                          >
-                            <Check className="w-3.5 h-3.5 text-[#2452BF]" />
-                            <span>{acc}</span>
-                          </span>
-                        ))
-                      ) : (
-                        <span className="text-xs text-slate-400 italic">Ningún accesorio registrado</span>
-                      )}
-                    </div>
-                  </div>
-
-                  {orden.evidencias?.antes?.length > 0 && (
-                    <div className="space-y-1.5 pt-1">
-                      <span className="text-[10px] font-mono text-slate-400 uppercase font-bold block">
-                        FOTOS DE RECEPCIÓN · {orden.evidencias.antes.length} / 5
-                      </span>
-                      <div className="flex gap-2.5 overflow-x-auto pb-1">
-                        {orden.evidencias.antes.map((f, i) => {
-                          const key = `ini-${f.id || i}`;
-                          return (
-                            <button
-                              key={key}
-                              type="button"
-                              onClick={() => handleAbrirLightbox(i)}
-                              className="relative w-20 h-24 rounded-xl overflow-hidden border border-slate-200 bg-slate-100 shrink-0 group hover:ring-2 hover:ring-[#2452BF] transition-all shadow-xs flex items-center justify-center cursor-pointer"
-                            >
-                              <span className="absolute top-1.5 left-1.5 z-10 px-1 py-0.2 rounded text-[7px] font-mono font-bold bg-[#0D1B3E] text-white">
-                                ANTES
-                              </span>
-                              {f.url && !imgErrors[key] ? (
-                                <img
-                                  src={f.url}
-                                  alt={`Recepción ${i + 1}`}
-                                  onError={() => setImgErrors((p) => ({ ...p, [key]: true }))}
-                                  className="w-full h-full object-cover group-hover:scale-105 transition-transform"
-                                />
-                              ) : (
-                                <DispositivoIlustracion esAntes={true} className="w-14 h-20 p-1" />
-                              )}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  )}
-
-                  <p className="text-[10px] text-slate-400 font-mono">
-                    Puedes editar el estado inicial hasta que la orden pase a Diagnóstico.
-                  </p>
-                </section>
-              )}
-
-              {/* 3. Evidencias reales (Fotos Antes y Después) */}
-              <section className="bg-white border border-slate-200 rounded-2xl p-6 shadow-xs space-y-4">
-                <div className="flex items-center justify-between border-b border-slate-100 pb-3">
                   <div>
-                    <h2 className="text-sm font-bold text-slate-900 tracking-tight">Evidencias</h2>
-                    <span className="text-[11px] font-mono text-slate-400">
-                      Antes {orden.evidencias?.antes?.length || 0}/5 · Después{' '}
-                      {orden.evidencias?.despues?.length || 0}/5
-                    </span>
-                  </div>
-                  {!esBloqueada ? (
-                    <button
-                      onClick={() => setModalSubirFotoAbierto(true)}
-                      className="px-3.5 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold shadow-xs transition-colors flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <Camera className="w-3.5 h-3.5 text-slate-500" />
-                      <span>Subir foto</span>
-                    </button>
-                  ) : (
-                    <span className="text-[11px] font-mono text-slate-400 flex items-center gap-1">
-                      <Lock className="w-3 h-3" /> Bloqueado
-                    </span>
-                  )}
-                </div>
-
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                  {todasEvidencias.length > 0 ? (
-                    todasEvidencias.map((foto, idx) => {
-                      const esAntes = (foto.tipo || '').toLowerCase() === 'antes';
-                      const key = `ev-${foto.id || idx}`;
-                      return (
-                        <div
-                          key={key}
-                          onClick={() => handleAbrirLightbox(idx)}
-                          className="bg-slate-100 rounded-2xl h-40 sm:h-44 relative flex items-center justify-center cursor-pointer border border-slate-200 hover:ring-2 hover:ring-[#2452BF] transition-all shadow-xs group overflow-hidden"
-                        >
-                          <span
-                            className={`absolute top-2.5 left-2.5 z-10 px-2 py-0.5 rounded text-[9px] font-mono font-bold tracking-wider uppercase shadow-xs ${
-                              esAntes ? 'bg-[#0D1B3E] text-white' : 'bg-emerald-600 text-white'
-                            }`}
-                          >
-                            {esAntes ? 'ANTES' : 'DESPUÉS'}
-                          </span>
-
-                          {foto.url && !imgErrors[key] ? (
-                            <img
-                              src={foto.url}
-                              alt={`Evidencia ${esAntes ? 'Antes' : 'Después'} ${idx + 1}`}
-                              onError={() => setImgErrors((p) => ({ ...p, [key]: true }))}
-                              className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
-                            />
-                          ) : (
-                            <div className="w-24 h-36 flex items-center justify-center p-1">
-                              <DispositivoIlustracion esAntes={esAntes} className="w-full h-full" />
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })
-                  ) : (
-                    <div className="col-span-full py-8 text-center text-slate-400 font-mono text-xs border-2 border-dashed border-slate-200 rounded-xl">
-                      No se han subido evidencias fotográficas en esta orden.
-                    </div>
-                  )}
-                </div>
-              </section>
-
-              {/* 4. Piezas reemplazadas (RF-08) */}
-              <section className="bg-white border border-slate-200 rounded-2xl p-6 shadow-xs space-y-4">
-                <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-                  <h2 className="text-sm font-bold text-slate-900 tracking-tight">Piezas reemplazadas</h2>
-                  {!esBloqueada ? (
-                    <button
-                      disabled={!puedeAgregarPieza}
-                      onClick={() => {
-                        setPiezaSeleccionada(null);
-                        setModoPieza('crear');
-                        setModalPiezaAbierto(true);
-                      }}
-                      title={
-                        puedeAgregarPieza
-                          ? 'Agregar pieza reemplazada'
-                          : 'Disponible en las etapas Diagnóstico o Reparación'
-                      }
-                      className="px-3.5 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-45 disabled:cursor-not-allowed text-slate-700 text-xs font-semibold shadow-xs transition-colors flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <Plus className="w-3.5 h-3.5 text-slate-500" />
-                      <span>Agregar pieza</span>
-                    </button>
-                  ) : (
-                    <span className="text-[11px] font-mono text-slate-400 flex items-center gap-1">
-                      <Lock className="w-3 h-3" /> Bloqueado
-                    </span>
-                  )}
-                </div>
-
-                {!orden.refacciones || orden.refacciones.length === 0 ? (
-                  <div className="py-10 text-center flex flex-col items-center justify-center space-y-2">
-                    <div className="w-10 h-10 rounded-xl bg-slate-50 text-slate-400 flex items-center justify-center border border-slate-200">
-                      <Package className="w-5 h-5" />
-                    </div>
-                    <p className="text-xs font-bold text-slate-700">Aún no hay piezas</p>
-                    <p className="text-[11px] text-slate-400 font-mono">
-                      Se agregan en las etapas Diagnóstico o Reparación.
-                    </p>
-                  </div>
-                ) : (
-                  <div className="border border-slate-100 rounded-xl overflow-hidden">
-                    <table className="w-full text-left text-xs">
-                      <thead className="bg-slate-50/70 border-b border-slate-100 text-[10px] font-mono text-slate-400 uppercase font-bold">
-                        <tr>
-                          <th className="px-4 py-2.5">PIEZA</th>
-                          <th className="px-4 py-2.5">TIPO</th>
-                          <th className="px-4 py-2.5">NO. DE SERIE / LOTE</th>
-                          {!esBloqueada && <th className="px-4 py-2.5 text-right">ACCIONES</th>}
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100">
-                        {orden.refacciones.map((pieza) => {
-                          const tipoChip = {
-                            original: { label: 'Original', color: 'bg-blue-50 text-[#2452BF] border-blue-100' },
-                            compatible: { label: 'Compatible', color: 'bg-slate-100 text-slate-700 border-slate-200' },
-                            reacondicionada: {
-                              label: 'Reacondicionada',
-                              color: 'bg-amber-50 text-amber-700 border-amber-200',
-                            },
-                          }[pieza.tipo] || { label: pieza.tipo, color: 'bg-slate-100 text-slate-700' };
-
-                          return (
-                            <tr key={pieza.id} className="hover:bg-slate-50/60 transition-colors">
-                              <td className="px-4 py-3 font-bold text-slate-900">{pieza.nombre}</td>
-                              <td className="px-4 py-3">
-                                <span
-                                  className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-mono font-bold uppercase border ${tipoChip.color}`}
-                                >
-                                  <span className="w-1.5 h-1.5 rounded-full bg-current" />
-                                  {tipoChip.label}
-                                </span>
-                              </td>
-                              <td className="px-4 py-3 font-mono text-slate-600 text-[11px]">
-                                {pieza.numero_serie || '—'}
-                              </td>
-                              {!esBloqueada && (
-                                <td className="px-4 py-3 text-right">
-                                  <div className="inline-flex items-center gap-1">
-                                    <button
-                                      onClick={() => {
-                                        setPiezaSeleccionada(pieza);
-                                        setModoPieza('editar');
-                                        setModalPiezaAbierto(true);
-                                      }}
-                                      className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
-                                      title="Editar pieza"
-                                    >
-                                      <Edit3 className="w-3.5 h-3.5" />
-                                    </button>
-                                    <button
-                                      onClick={() => {
-                                        setPiezaSeleccionada(pieza);
-                                        setModalEliminarPiezaAbierto(true);
-                                      }}
-                                      className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
-                                      title="Eliminar pieza"
-                                    >
-                                      <Trash2 className="w-3.5 h-3.5" />
-                                    </button>
-                                  </div>
-                                </td>
-                              )}
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-              </section>
-            </div>
-
-            {/* COLUMNA DERECHA */}
-            <div className="lg:col-span-5 space-y-6">
-              {/* 1. Cliente y equipo */}
-              <section className="bg-white border border-slate-200 rounded-2xl p-6 shadow-xs space-y-4">
-                <h2 className="text-sm font-bold text-slate-900 tracking-tight border-b border-slate-100 pb-3">
-                  Cliente y equipo
-                </h2>
-
-                <div className="flex items-start gap-3">
-                  <div className="w-10 h-10 rounded-full bg-[#0D1B3E] text-white flex items-center justify-center font-bold text-xs shrink-0">
-                    {cliente.nombre_completo
-                      ? cliente.nombre_completo
-                          .split(' ')
-                          .filter(Boolean)
-                          .slice(0, 2)
-                          .map((p) => p[0])
-                          .join('')
-                          .toUpperCase()
-                      : 'CL'}
-                  </div>
-                  <div>
-                    <strong className="text-xs font-bold text-slate-900 block">
-                      {cliente.nombre_completo || 'Sin nombre'}
+                    <span className="text-slate-400 font-mono block uppercase text-[10px]">Dispositivo</span>
+                    <strong className="text-slate-800 text-sm">
+                      {orden?.dispositivo?.marca} {orden?.dispositivo?.modelo}
                     </strong>
-                    <p className="text-[11px] text-slate-500 font-mono mt-0.5">
-                      {cliente.telefono || 'Sin teléfono'}
-                      {cliente.email ? ` · ${cliente.email}` : ''}
+                    <p className="text-slate-500 font-mono text-[11px]">
+                      {orden?.dispositivo?.tipo === 'celular' ? 'IMEI' : 'S/N'}: {orden?.dispositivo?.imei_o_serie || '—'}
                     </p>
-                  </div>
-                </div>
-
-                <div className="space-y-2 text-xs pt-1 border-t border-slate-100">
-                  <div className="flex items-center justify-between">
-                    <span className="text-slate-500 font-medium">Tipo</span>
-                    <span className="font-semibold text-slate-800 capitalize">{disp.tipo || 'Dispositivo'}</span>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <span className="text-slate-500 font-medium">Marca / modelo</span>
-                    <span className="font-bold text-slate-900">
-                      {disp.marca} {disp.modelo}
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <span className="text-slate-500 font-medium">Color</span>
-                    <span className="font-semibold text-slate-800">{disp.color || 'No especificado'}</span>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <span className="text-slate-500 font-medium">IMEI / Serie</span>
-                    <span className="font-mono text-slate-900 font-semibold">{disp.imei_o_serie}</span>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <span className="text-slate-500 font-medium">Accesorios</span>
-                    <span className="text-slate-800 font-medium text-right">
-                      {Array.isArray(orden.accesorios) && orden.accesorios.length > 0
-                        ? orden.accesorios.join(', ')
-                        : 'Ninguno'}
-                    </span>
-                  </div>
-                  {disp.contrasena_equipo && (
-                    <div className="flex items-center justify-between pt-1 border-t border-dashed border-slate-100">
-                      <span className="text-slate-500 font-medium">Contraseña/PIN</span>
-                      <span className="font-mono font-bold text-slate-800 bg-slate-100 px-2 py-0.5 rounded">
-                        {disp.contrasena_equipo}
-                      </span>
-                    </div>
-                  )}
-                </div>
-
-                {/* Reparaciones previas reales */}
-                <div className="p-3.5 rounded-xl bg-blue-50/60 border border-blue-100 flex items-start gap-3 text-xs">
-                  <Clock className="w-4 h-4 text-[#2452BF] shrink-0 mt-0.5" />
-                  <div className="space-y-1">
-                    <span className="font-bold text-blue-950 block">
-                      {disp.reparaciones_previas || 0}{' '}
-                      {disp.reparaciones_previas === 1 ? 'reparación previa' : 'reparaciones previas'}
-                    </span>
-                    {disp.reparaciones_previas_detalle?.length > 0 ? (
-                      <div className="flex flex-wrap gap-x-2 gap-y-1 text-[11px] text-blue-800 font-mono">
-                        {disp.reparaciones_previas_detalle.map((prev) => (
-                          <Link
-                            key={prev.id}
-                            to={`/ordenes/${prev.id}`}
-                            className="hover:underline"
-                          >
-                            {prev.folio} ({prev.falla_reportada})
-                          </Link>
-                        ))}
-                      </div>
-                    ) : (
-                      <p className="text-[11px] text-blue-800/80 font-mono">
-                        Primera reparación registrada para este equipo.
+                    {orden?.dispositivo?.contrasena_equipo && (
+                      <p className="text-[11px] text-amber-700 mt-1 inline-flex items-center gap-1 bg-amber-50 px-2 py-0.5 rounded-md border border-amber-200">
+                        <Lock className="w-3 h-3" />
+                        PIN/Clave: <span className="font-mono font-bold">{orden.dispositivo.contrasena_equipo}</span>
                       </p>
                     )}
                   </div>
+
+                  <div className="sm:col-span-2 bg-slate-50 p-3.5 rounded-xl border border-slate-100">
+                    <span className="text-slate-400 font-mono block uppercase text-[10px] mb-1">
+                      Falla Reportada
+                    </span>
+                    <p className="text-slate-700 leading-relaxed">{orden?.falla_reportada || '—'}</p>
+                  </div>
+
+                  <div className="sm:col-span-2 bg-slate-50 p-3.5 rounded-xl border border-slate-100">
+                    <span className="text-slate-400 font-mono block uppercase text-[10px] mb-1">
+                      Condición Estética Inicial
+                    </span>
+                    <p className="text-slate-700 leading-relaxed">{orden?.condicion_fisica || '—'}</p>
+                  </div>
                 </div>
               </section>
 
-              {/* 2. Garantía */}
-              <section
-                ref={garantiaRef}
-                className="bg-white border border-slate-200 rounded-2xl p-6 shadow-xs space-y-4"
-              >
-                <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-                  <h2 className="text-sm font-bold text-slate-900 tracking-tight">Garantía</h2>
-                  {esBloqueada ? (
-                    <span
-                      className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-mono font-bold uppercase ${
-                        garantiaVigente
-                          ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                          : 'bg-rose-50 text-rose-700 border border-rose-200'
-                      }`}
-                    >
-                      <span className="w-1.5 h-1.5 rounded-full bg-current" />
-                      {orden.garantia?.estado || 'Sin garantía'}
+              {/* 2. Cotización al Cliente — Solo visible en Diagnóstico */}
+              {mostrarCotizacion && (
+                <section className="bg-white border border-[#24529F]/30 rounded-2xl p-6 shadow-sm space-y-4">
+                  <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                    <h2 className="font-bold text-sm text-[#0B0D12] flex items-center gap-2">
+                      <Receipt className="w-4 h-4 text-[#24529F]" />
+                      Cotización de Piezas y Servicio para el Cliente
+                    </h2>
+                    <span className="text-[10px] font-mono bg-blue-50 text-[#24529F] px-2 py-0.5 rounded-md font-semibold">
+                      DIAGNÓSTICO
                     </span>
-                  ) : (
-                    <span className="text-[10px] font-mono text-slate-400 bg-slate-100 px-2 py-0.5 rounded-md">
-                      Inicia al entregar
-                    </span>
-                  )}
-                </div>
+                  </div>
 
-                {esBloqueada ? (
-                  <div className="space-y-3 text-xs">
-                    <div>
-                      <div className="flex items-baseline gap-1 text-slate-900 font-mono">
-                        <strong className="text-xl font-black">{garantiaRestantes}</strong>
-                        <span className="text-xs text-slate-500">
-                          de {garantiaDias} días restantes
-                        </span>
+                  <p className="text-xs text-slate-500">
+                    Envía la cotización a la página del cliente (y por correo si proporcionó uno) para que autorice antes de iniciar la reparación.
+                  </p>
+
+                  <form noValidate onSubmit={handleEnviarCotizacion} className="space-y-3 text-xs">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div className="sm:col-span-2">
+                        <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                          Pieza o servicio requerido *
+                        </label>
+                        <input
+                          type="text"
+                          value={cotConcepto}
+                          onChange={(e) => setCotConcepto(e.target.value)}
+                          placeholder="Ej. Pantalla original + mano de obra"
+                          className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-800 focus:outline-none focus:border-[#24529F]"
+                        />
                       </div>
-                      <div className="w-full bg-slate-100 rounded-full h-1.5 mt-1.5 overflow-hidden">
-                        <div
-                          className={`h-1.5 rounded-full ${garantiaVigente ? 'bg-emerald-500' : 'bg-rose-500'}`}
-                          style={{ width: `${garantiaPorcentaje}%` }}
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                          Costo estimado (MXN) *
+                        </label>
+                        <input
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          value={cotCosto}
+                          onChange={(e) => setCotCosto(e.target.value)}
+                          placeholder="1250.00"
+                          className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs font-mono text-slate-800 focus:outline-none focus:border-[#24529F]"
                         />
                       </div>
                     </div>
 
-                    <div className="space-y-1 pt-1 text-[11px] font-mono text-slate-600">
-                      <div className="flex justify-between">
-                        <span className="text-slate-400">Inicio:</span>
-                        <span>{formatearFechaSoloDia(orden.fecha_entrega)}</span>
-                      </div>
-                      <div className="flex justify-between">
-                        <span className="text-slate-400">Vence:</span>
-                        <span className="font-bold text-slate-800">
-                          {formatearFechaSoloDia(orden.garantia?.fin)}
-                        </span>
-                      </div>
-                    </div>
-
-                    {orden.garantia?.terminos && (
-                      <div className="p-3 rounded-xl bg-slate-50 border border-slate-100 text-[11px] text-slate-600 leading-relaxed font-sans">
-                        {orden.garantia.terminos}
-                      </div>
-                    )}
-                  </div>
-                ) : (
-                  <form onSubmit={handleGuardarGarantia} className="space-y-3 text-xs">
-                    <div className="space-y-1">
-                      <label className="block text-xs font-bold text-slate-700">Días de cobertura</label>
-                      <select
-                        value={diasGarantia}
-                        onChange={(e) => setDiasGarantia(e.target.value)}
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:border-[#2452BF] text-xs text-slate-900 bg-white transition-all"
-                      >
-                        <option value="">Selecciona una opción</option>
-                        <option value="0">0 días (Sin garantía)</option>
-                        <option value="30">30 días</option>
-                        <option value="60">60 días</option>
-                        <option value="90">90 días</option>
-                        <option value="180">180 días (6 meses)</option>
-                        <option value="365">365 días (1 año)</option>
-                      </select>
-                    </div>
-
-                    <div className="space-y-1">
-                      <label className="block text-xs font-bold text-slate-700">Términos y exclusiones</label>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                        Detalles adicionales (opcional)
+                      </label>
                       <textarea
-                        rows={3}
-                        required
-                        value={terminosGarantia}
-                        onChange={(e) => setTerminosGarantia(e.target.value)}
-                        placeholder="Escribe qué cubre la garantía y qué no..."
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:border-[#2452BF] text-xs text-slate-900 transition-all resize-none"
+                        rows={2}
+                        value={cotDetalles}
+                        onChange={(e) => setCotDetalles(e.target.value)}
+                        placeholder="Ej. Tiempo estimado de entrega: 24 horas hábiles."
+                        className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-800 focus:outline-none focus:border-[#24529F]"
                       />
                     </div>
 
-                    {diasGarantia !== '' && (
-                      <p className="text-[10px] text-slate-400 font-mono">
-                        Vence {diasGarantia} días después de la fecha de entrega.
-                      </p>
-                    )}
-
-                    <button
-                      type="submit"
-                      disabled={guardandoGarantia}
-                      className="w-full py-2.5 rounded-xl bg-[#0D1B3E] hover:bg-[#12284A] text-white text-xs font-semibold shadow-xs transition-all disabled:opacity-50 active:scale-95 cursor-pointer"
-                    >
-                      {guardandoGarantia ? 'Guardando...' : 'Guardar garantía'}
-                    </button>
+                    <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                      <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-600 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={cotEnviarCorreo}
+                          onChange={(e) => setCotEnviarCorreo(e.target.checked)}
+                        />
+                        Enviar también por correo electrónico al cliente
+                      </label>
+                      <button
+                        type="submit"
+                        disabled={enviandoCotizacion}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#24529F] hover:bg-[#1d4280] text-white text-xs font-semibold disabled:opacity-50 cursor-pointer"
+                      >
+                        <Send className="w-3.5 h-3.5" />
+                        {enviandoCotizacion ? 'Enviando...' : 'Enviar cotización al cliente'}
+                      </button>
+                    </div>
                   </form>
+                </section>
+              )}
+
+              {/* 2. Evidencias Fotográficas (Antes siempre; Después desde Pruebas) */}
+              <section className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm space-y-5">
+                <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                  <h2 className="font-bold text-sm text-[#0B0D12] flex items-center gap-2">
+                    <Camera className="w-4 h-4 text-[#24529F]" />
+                    Evidencias Fotográficas
+                  </h2>
+                </div>
+
+                {/* Fotos de recepción */}
+                <div className="space-y-2">
+                  <h3 className="text-[11px] font-mono uppercase font-bold text-slate-400">
+                    Recepción de falla ({fotosAntes.length})
+                  </h3>
+                  {fotosAntes.length === 0 ? (
+                    <p className="text-xs text-slate-400 italic">Sin fotografías de recepción.</p>
+                  ) : (
+                    <div className="grid grid-cols-3 sm:grid-cols-5 gap-2.5">
+                      {fotosAntes.map((f) => (
+                        <a
+                          key={f.id}
+                          href={f.url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="aspect-square rounded-xl overflow-hidden border border-slate-200 bg-slate-100 block hover:opacity-90 transition-opacity"
+                        >
+                          <img src={f.url} alt="Evidencia antes" className="w-full h-full object-cover" />
+                        </a>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Fotos de salida (Después) — visibles a partir de Reparación */}
+                {mostrarEvidenciasDespues && (
+                  <div className="space-y-2 pt-3 border-t border-slate-100">
+                    <div className="flex items-center justify-between">
+                      <h3 className="text-[11px] font-mono uppercase font-bold text-slate-400">
+                        Entrega / Después ({fotosDespues.length}/5)
+                      </h3>
+                      {puedeSubirDespues && fotosDespues.length < 5 && (
+                        <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#0D1B3E] hover:bg-[#12284A] text-white text-xs font-semibold cursor-pointer transition-all">
+                          <Upload className="w-3.5 h-3.5" />
+                          <span>{subiendoFotos ? 'Subiendo...' : 'Subir foto después'}</span>
+                          <input
+                            type="file"
+                            accept="image/jpeg,image/png"
+                            multiple
+                            disabled={subiendoFotos}
+                            onChange={handleSubirFotosDespues}
+                            className="hidden"
+                          />
+                        </label>
+                      )}
+                    </div>
+
+                    {fotosDespues.length === 0 ? (
+                      <p className="text-xs text-slate-400 italic">
+                        Aún no se han cargado fotos del equipo reparado (se requiere al menos 1 para entregar).
+                      </p>
+                    ) : (
+                      <div className="grid grid-cols-3 sm:grid-cols-5 gap-2.5">
+                        {fotosDespues.map((f) => (
+                          <a
+                            key={f.id}
+                            href={f.url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="aspect-square rounded-xl overflow-hidden border border-slate-200 bg-slate-100 block hover:opacity-90 transition-opacity"
+                          >
+                            <img src={f.url} alt="Evidencia después" className="w-full h-full object-cover" />
+                          </a>
+                        ))}
+                      </div>
+                    )}
+                  </div>
                 )}
               </section>
 
-              {/* 3. Certificado digital o Checklist para entregar */}
-              {esBloqueada ? (
-                <section className="bg-white border border-slate-200 rounded-2xl p-6 shadow-xs space-y-4">
-                  <h2 className="text-sm font-bold text-slate-900 tracking-tight border-b border-slate-100 pb-3">
-                    Certificado digital
-                  </h2>
-
-                  <div className="flex items-start gap-4">
-                    <div className="w-20 h-20 bg-slate-50 border border-slate-200 rounded-xl p-1 flex items-center justify-center shrink-0">
-                      {certificadoQr ? (
-                        <img src={certificadoQr} alt="QR Certificado" className="w-full h-full object-contain" />
-                      ) : (
-                        <QrCode className="w-10 h-10 text-slate-400" />
-                      )}
-                    </div>
-
-                    <div className="space-y-1 text-xs min-w-0">
-                      <span className="text-[10px] font-mono uppercase text-slate-400 font-bold block">
-                        TOKEN OFICIAL
-                      </span>
-                      <p className="font-mono text-[10px] text-slate-800 break-all leading-tight">
-                        {orden.certificado?.token_uuid || '—'}
-                      </p>
-                      <p className="text-[10px] text-slate-400 font-mono mt-1">
-                        Emitido: {formatearFechaSoloDia(orden.certificado?.fecha_emision || orden.fecha_entrega)}
-                      </p>
-                    </div>
+              {/* 3. Refacciones / Piezas (Desde Reparación en adelante) */}
+              {mostrarRefacciones && (
+                <section className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm space-y-4">
+                  <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                    <h2 className="font-bold text-sm text-[#0B0D12]">
+                      Piezas o Refacciones Sustituidas
+                    </h2>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-2 pt-1 border-t border-slate-100">
-                    <button
-                      type="button"
-                      disabled={!orden.certificado?.token_uuid}
-                      onClick={() => {
-                        const url =
-                          orden.certificado?.url_publica ||
-                          `${window.location.origin}/verificar/${orden.certificado?.token_uuid}`;
-                        navigator.clipboard.writeText(url);
-                        mostrarToast('Enlace copiado', 'URL de verificación copiada al portapapeles');
-                      }}
-                      className="py-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold shadow-xs transition-colors flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  {puedeEditarRefacciones && (
+                    <form
+                      noValidate
+                      onSubmit={handleAgregarPieza}
+                      className="grid grid-cols-1 sm:grid-cols-4 gap-2.5 bg-slate-50 p-3.5 rounded-xl border border-slate-200"
                     >
-                      <Copy className="w-3.5 h-3.5 text-slate-500" />
-                      <span>Copiar enlace</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setModalCertificadoAbierto(true)}
-                      className="py-2 rounded-xl bg-[#0D1B3E] hover:bg-[#12284A] text-white text-xs font-semibold shadow-xs transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
-                    >
-                      <Printer className="w-3.5 h-3.5 text-white" />
-                      <span>Imprimir</span>
-                    </button>
-                  </div>
-                </section>
-              ) : (
-                <section className="bg-white border border-slate-200 rounded-2xl p-6 shadow-xs space-y-3">
-                  <h2 className="text-xs font-bold text-slate-900 tracking-tight border-b border-slate-100 pb-2.5">
-                    Para entregar y certificar
-                  </h2>
-
-                  <div className="space-y-2 text-xs">
-                    <div className="flex items-center gap-2">
-                      {(orden.evidencias?.antes?.length || 0) >= 1 ? (
-                        <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                      ) : (
-                        <Clock className="w-3.5 h-3.5 text-amber-500 shrink-0" />
-                      )}
-                      <span
-                        className={
-                          (orden.evidencias?.antes?.length || 0) >= 1
-                            ? 'text-slate-700 font-medium'
-                            : 'text-amber-800 font-semibold'
-                        }
+                      <input
+                        type="text"
+                        placeholder="Pieza (Ej. Pantalla OLED)"
+                        required
+                        value={nuevaPieza.nombre}
+                        onChange={(e) => setNuevaPieza({ ...nuevaPieza, nombre: e.target.value })}
+                        className="bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-800 focus:outline-none focus:border-[#24529F]"
+                      />
+                      <div className="relative" ref={menuPiezaRef}>
+                        <button
+                          type="button"
+                          onClick={() => setMenuPiezaAbierto(!menuPiezaAbierto)}
+                          className="w-full bg-white border border-slate-200 hover:border-slate-300 rounded-xl px-3 py-2 text-xs text-slate-800 flex items-center justify-between cursor-pointer"
+                        >
+                          <span className="capitalize">{nuevaPieza.tipo}</span>
+                          <ChevronDown className={`w-3.5 h-3.5 text-slate-400 transition-transform ${menuPiezaAbierto ? 'rotate-180' : ''}`} />
+                        </button>
+                        {menuPiezaAbierto && (
+                          <div className="absolute top-full left-0 mt-1 w-full bg-white border border-slate-200 rounded-xl shadow-lg z-30 py-1">
+                            {[
+                              { value: 'original', label: 'Original' },
+                              { value: 'compatible', label: 'Compatible' },
+                              { value: 'reacondicionada', label: 'Reacondicionada' },
+                            ].map((op) => (
+                              <button
+                                key={op.value}
+                                type="button"
+                                onClick={() => {
+                                  setNuevaPieza({ ...nuevaPieza, tipo: op.value });
+                                  setMenuPiezaAbierto(false);
+                                }}
+                                className={`w-full px-3 py-1.5 text-xs flex items-center justify-between cursor-pointer ${
+                                  nuevaPieza.tipo === op.value
+                                    ? 'bg-blue-50 text-[#24529F] font-semibold'
+                                    : 'text-slate-700 hover:bg-slate-50'
+                                }`}
+                              >
+                                <span>{op.label}</span>
+                                {nuevaPieza.tipo === op.value && <Check className="w-3 h-3" />}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                      <input
+                        type="text"
+                        placeholder="Serie/Lote (opcional)"
+                        value={nuevaPieza.numero_serie}
+                        onChange={(e) => setNuevaPieza({ ...nuevaPieza, numero_serie: e.target.value })}
+                        className="bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs font-mono text-slate-800 focus:outline-none focus:border-[#24529F]"
+                      />
+                      <button
+                        type="submit"
+                        disabled={guardandoPieza}
+                        className="px-4 py-2 rounded-xl bg-[#0D1B3E] hover:bg-[#12284A] text-white text-xs font-semibold transition-colors flex items-center justify-center gap-1.5 disabled:opacity-50 cursor-pointer"
                       >
-                        Foto de recepción (antes)
-                      </span>
-                    </div>
+                        <PackagePlus className="w-4 h-4" />
+                        {guardandoPieza ? 'Agregando...' : 'Agregar'}
+                      </button>
+                    </form>
+                  )}
 
-                    <div className="flex items-center gap-2">
-                      {(orden.evidencias?.despues?.length || 0) >= 1 ? (
-                        <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                      ) : (
-                        <Clock className="w-3.5 h-3.5 text-amber-500 shrink-0" />
-                      )}
-                      <span
-                        className={
-                          (orden.evidencias?.despues?.length || 0) >= 1
-                            ? 'text-slate-700 font-medium'
-                            : 'text-amber-800 font-semibold'
-                        }
-                      >
-                        Foto de entrega (después)
-                      </span>
-                    </div>
-
-                    <div className="flex items-center gap-2">
-                      {orden.garantia?.dias !== null &&
-                      orden.garantia?.dias !== undefined &&
-                      orden.garantia?.terminos ? (
-                        <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                      ) : (
-                        <Clock className="w-3.5 h-3.5 text-amber-500 shrink-0" />
-                      )}
-                      <span
-                        className={
-                          orden.garantia?.dias !== null &&
-                          orden.garantia?.dias !== undefined &&
-                          orden.garantia?.terminos
-                            ? 'text-slate-700 font-medium'
-                            : 'text-amber-800 font-semibold'
-                        }
-                      >
-                        {orden.garantia?.dias !== null &&
-                        orden.garantia?.dias !== undefined &&
-                        orden.garantia?.terminos
-                          ? `Garantía guardada (${orden.garantia.dias} días)`
-                          : 'Garantía sin guardar'}
-                      </span>
-                    </div>
-
-                    {(() => {
-                      const estadosHistorial = new Set(
-                        (orden.historial || []).filter((h) => h.tipo === 'estado').map((h) => h.estado),
-                      );
-                      const pasoDiagnostico = estadosHistorial.has('Diagnóstico');
-                      const pasoReparacion = estadosHistorial.has('Reparación');
-                      const pasoPruebas = estadosHistorial.has('Pruebas');
-                      const completos = pasoDiagnostico && pasoReparacion && pasoPruebas;
-
-                      let faltanteTexto = '';
-                      if (!pasoDiagnostico) faltanteTexto = 'Falta pasar por Diagnóstico';
-                      else if (!pasoReparacion) faltanteTexto = 'Falta pasar por Reparación';
-                      else if (!pasoPruebas) faltanteTexto = 'Falta pasar por Pruebas';
-
-                      return (
-                        <div className="flex items-center gap-2">
-                          {completos ? (
-                            <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                          ) : (
-                            <Clock className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                  <div className="space-y-2">
+                    {!orden?.refacciones || orden.refacciones.length === 0 ? (
+                      <p className="text-xs text-slate-400 italic py-2 text-center">
+                        No se han registrado refacciones en esta orden.
+                      </p>
+                    ) : (
+                      orden.refacciones.map((ref) => (
+                        <div
+                          key={ref.id}
+                          className="flex items-center justify-between p-3 rounded-xl border border-slate-100 bg-slate-50 text-xs"
+                        >
+                          <div className="flex items-center flex-wrap gap-2">
+                            <span className="font-bold text-slate-800">{ref.nombre}</span>
+                            <span className="px-2 py-0.5 rounded bg-blue-100 text-[#24529F] text-[10px] font-mono uppercase">
+                              {ref.tipo}
+                            </span>
+                            {ref.numero_serie && (
+                              <span className="text-[11px] font-mono text-slate-500">
+                                S/N: {ref.numero_serie}
+                              </span>
+                            )}
+                          </div>
+                          {puedeEditarRefacciones && (
+                            <button
+                              type="button"
+                              onClick={() => handleEliminarPieza(ref.id)}
+                              className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+                              title="Eliminar refacción"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
                           )}
-                          <span
-                            className={completos ? 'text-slate-700 font-medium' : 'text-amber-800 font-semibold'}
-                          >
-                            {completos
-                              ? 'Pasó por Diagnóstico, Reparación y Pruebas'
-                              : faltanteTexto}
-                          </span>
                         </div>
-                      );
-                    })()}
+                      ))
+                    )}
                   </div>
                 </section>
               )}
+
+              {/* 4. Garantía (Solo en Pruebas para editar y Entregado en solo lectura — RF-09) */}
+              {mostrarGarantia && (
+                <section className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm space-y-4">
+                  <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                    <h2 className="font-bold text-sm text-[#0B0D12] flex items-center gap-2">
+                      <ShieldCheck className="w-4 h-4 text-emerald-600" />
+                      Garantía del Servicio
+                    </h2>
+                  </div>
+
+                  {puedeEditarGarantia ? (
+                    <form noValidate onSubmit={handleGuardarGarantia} className="space-y-3">
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <div>
+                          <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                            Días de garantía
+                          </label>
+                          <input
+                            type="number"
+                            min={0}
+                            required
+                            value={garantiaForm.dias_garantia}
+                            onChange={(e) =>
+                              setGarantiaForm({ ...garantiaForm, dias_garantia: e.target.value })
+                            }
+                            className="w-full border border-slate-200 rounded-xl px-3 py-2 text-xs font-mono focus:outline-none focus:border-[#24529F]"
+                          />
+                        </div>
+                        <div className="sm:col-span-2">
+                          <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                            Términos y cobertura
+                          </label>
+                          <input
+                            type="text"
+                            required
+                            placeholder="Ej. Cubre defectos de la pieza instalada. No aplica por golpes o humedad."
+                            value={garantiaForm.terminos_garantia}
+                            onChange={(e) =>
+                              setGarantiaForm({ ...garantiaForm, terminos_garantia: e.target.value })
+                            }
+                            className="w-full border border-slate-200 rounded-xl px-3 py-2 text-xs focus:outline-none focus:border-[#24529F]"
+                          />
+                        </div>
+                      </div>
+                      <div className="flex justify-end">
+                        <button
+                          type="submit"
+                          disabled={guardandoGarantia}
+                          className="px-4 py-2 rounded-xl bg-[#0D1B3E] hover:bg-[#12284A] text-white text-xs font-semibold disabled:opacity-50 cursor-pointer"
+                        >
+                          {guardandoGarantia ? 'Guardando...' : 'Guardar garantía'}
+                        </button>
+                      </div>
+                    </form>
+                  ) : (
+                    (() => {
+                      const garantiaVigente =
+                        orden?.garantia?.vigente ?? orden?.garantia?.estado === 'Vigente';
+                      const fechaFinGarantia =
+                        orden?.garantia?.fecha_fin ||
+                        orden?.garantia?.fin ||
+                        orden?.fecha_fin_garantia;
+                      return (
+                        <div className="p-4 rounded-xl bg-slate-50 border border-slate-100 text-xs space-y-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <p className="font-bold text-slate-800">
+                              Cobertura: {orden?.garantia?.dias ?? orden?.dias_garantia ?? 0} días naturales
+                            </p>
+                            {(orden?.garantia?.vigente !== undefined || orden?.garantia?.estado) && (
+                              <span
+                                className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
+                                  garantiaVigente
+                                    ? 'bg-emerald-100 text-emerald-800'
+                                    : 'bg-rose-100 text-rose-800'
+                                }`}
+                              >
+                                {garantiaVigente ? 'Garantía Vigente' : 'Garantía Vencida'}
+                              </span>
+                            )}
+                          </div>
+                          {fechaFinGarantia && (
+                            <p className="text-[11px] font-mono text-slate-500">
+                              Vigencia hasta:{' '}
+                              <strong className="text-slate-700">
+                                {new Date(fechaFinGarantia).toLocaleDateString('es-MX')}
+                              </strong>
+                            </p>
+                          )}
+                          <p className="text-slate-600 leading-relaxed">
+                            {orden?.garantia?.terminos ||
+                              orden?.terminos_garantia ||
+                              'Sin términos registrados.'}
+                          </p>
+                        </div>
+                      );
+                    })()
+                  )}
+                </section>
+              )}
+            </div>
+
+            {/* ================= COLUMNA DERECHA (1/3) ================= */}
+            <div className="space-y-6">
+              {/* Avisos al cliente — visible en Diagnóstico, Reparación y Pruebas */}
+              {mostrarAvisos && tiposAvisoDisponibles.length > 0 && (
+                <section className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm space-y-4">
+                  <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                    <h2 className="font-bold text-sm text-[#0B0D12] flex items-center gap-2">
+                      <MessageSquare className="w-4 h-4 text-[#24529F]" />
+                      Avisar al Cliente
+                    </h2>
+                  </div>
+
+                  <form noValidate onSubmit={handleEnviarAviso} className="space-y-3 text-xs">
+                    <div className="relative" ref={menuAvisoRef}>
+                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                        Tipo de aviso
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => setMenuAvisoAbierto(!menuAvisoAbierto)}
+                        className="w-full border border-slate-200 hover:border-slate-300 rounded-xl px-3 py-2 text-xs bg-white text-slate-800 flex items-center justify-between cursor-pointer"
+                      >
+                        <span>
+                          {avisoForm.tipo ? formatearTipoAviso(avisoForm.tipo) : 'Selecciona un aviso'}
+                        </span>
+                        <ChevronDown className={`w-3.5 h-3.5 text-slate-400 transition-transform ${menuAvisoAbierto ? 'rotate-180' : ''}`} />
+                      </button>
+                      {menuAvisoAbierto && (
+                        <div className="absolute top-full left-0 mt-1 w-full bg-white border border-slate-200 rounded-xl shadow-lg z-30 py-1">
+                          {tiposAvisoDisponibles.map((t) => (
+                            <button
+                              key={t}
+                              type="button"
+                              onClick={() => {
+                                setAvisoForm({ ...avisoForm, tipo: t });
+                                setMenuAvisoAbierto(false);
+                              }}
+                              className={`w-full px-3 py-2 text-xs flex items-center justify-between text-left cursor-pointer ${
+                                avisoForm.tipo === t
+                                  ? 'bg-blue-50 text-[#24529F] font-semibold'
+                                  : 'text-slate-700 hover:bg-slate-50'
+                              }`}
+                            >
+                              <span>{formatearTipoAviso(t)}</span>
+                              {avisoForm.tipo === t && <Check className="w-3.5 h-3.5 shrink-0" />}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                        Detalle para el cliente (opcional)
+                      </label>
+                      <textarea
+                        rows={2}
+                        placeholder="Ej. Se detectó daño adicional en batería; favor de confirmar autorización..."
+                        value={avisoForm.adicional}
+                        onChange={(e) => setAvisoForm({ ...avisoForm, adicional: e.target.value })}
+                        className="w-full border border-slate-200 rounded-xl px-3 py-2 text-xs focus:outline-none focus:border-[#24529F]"
+                      />
+                    </div>
+
+                    <div className="flex items-center gap-4 text-[11px] text-slate-600">
+                      <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={avisoForm.en_estatus}
+                          onChange={(e) => setAvisoForm({ ...avisoForm, en_estatus: e.target.checked })}
+                        />
+                        Publicar en la página del cliente
+                      </label>
+                      <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={avisoForm.por_correo}
+                          onChange={(e) => setAvisoForm({ ...avisoForm, por_correo: e.target.checked })}
+                        />
+                        Enviar correo
+                      </label>
+                    </div>
+
+                    <button
+                      type="submit"
+                      disabled={enviandoAviso}
+                      className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-[#24529F] hover:bg-[#1d4280] text-white text-xs font-semibold disabled:opacity-50 cursor-pointer"
+                    >
+                      <Send className="w-3.5 h-3.5" />
+                      {enviandoAviso ? 'Enviando...' : 'Publicar aviso'}
+                    </button>
+                  </form>
+
+                  {avisosLista.length > 0 && (
+                    <div className="pt-3 border-t border-slate-100 space-y-2">
+                      <span className="text-[10px] font-mono uppercase text-slate-400 font-bold">
+                        Avisos enviados ({avisosLista.length})
+                      </span>
+                      <div className="space-y-2 max-h-40 overflow-y-auto">
+                        {avisosLista.map((av, idx) => (
+                          <div key={av.id ?? idx} className="p-2.5 rounded-xl bg-slate-50 border border-slate-100 text-[11px]">
+                            <p className="text-slate-700">{av.mensaje || av.adicional || formatearTipoAviso(av.tipo)}</p>
+                            {av.fecha && (
+                              <span className="text-[10px] font-mono text-slate-400 block mt-1">
+                                {new Date(av.fecha).toLocaleString('es-MX')}
+                              </span>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </section>
+              )}
+
+              {/* Historial de la orden */}
+              <section className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm space-y-4">
+                <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                  <h2 className="font-bold text-sm text-[#0B0D12] flex items-center gap-2">
+                    <Clock className="w-4 h-4 text-[#24529F]" />
+                    Historial de la orden
+                  </h2>
+                </div>
+                <div className="space-y-4">
+                  {!orden?.historial || orden.historial.length === 0 ? (
+                    <p className="text-xs text-slate-400 italic">Sin movimientos registrados.</p>
+                  ) : (
+                    orden.historial.map((h, index) => (
+                      <div
+                        key={h.id ?? index}
+                        className="relative pl-4 border-l-2 border-[#24529F]/30"
+                      >
+                        <span className="w-2.5 h-2.5 rounded-full bg-[#24529F] absolute -left-[6px] top-1" />
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-bold text-[#0D1B3E]">{h.estado}</span>
+                          <span className="text-[10px] text-slate-400 font-mono">
+                            {h.fecha ? new Date(h.fecha).toLocaleString('es-MX') : ''}
+                          </span>
+                        </div>
+                        <p className="text-xs text-slate-700 mt-1 bg-slate-50 rounded-lg px-2.5 py-1.5 border border-slate-100 leading-relaxed">
+                          <FileText className="w-3 h-3 inline mr-1 text-slate-400" />
+                          {h.nota}
+                        </p>
+                        <p className="text-[10px] text-slate-400 mt-1">
+                          Responsable:{' '}
+                          <span className="font-medium text-slate-600">
+                            {h.usuario || h.tecnico || 'Personal del taller'}
+                          </span>
+                        </p>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </section>
             </div>
           </div>
-        </div>
+        </main>
       </div>
 
-      {/* TOAST FLOTANTE */}
-      {toast && (
-        <div className="fixed bottom-6 right-6 z-50 bg-white text-[#0B0D12] px-4 py-3 rounded-2xl shadow-lg border border-slate-200 flex items-center gap-3">
-          <div className="w-7 h-7 rounded-full bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
-            <Check className="w-4 h-4" />
+      {/* ================= MODAL DE CONFIRMACIÓN DE CAMBIO DE ESTADO (RF-06) ================= */}
+      {modalEstadoAbierto && transicionActual && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-4">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <span className="text-[10px] font-mono uppercase font-bold text-[#24529F]">
+                  {orden.estado} ➔ {transicionActual.siguiente}
+                </span>
+                <h3 className="text-base font-bold text-[#0B0D12] mt-0.5">
+                  {transicionActual.titulo}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setModalEstadoAbierto(false)}
+                className="p-1 rounded-lg hover:bg-slate-100 text-slate-400 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-700">
+              <strong>{user?.nombre || user?.email || 'Técnico'}</strong>, estás por avanzar el folio{' '}
+              <span className="font-mono font-bold text-[#0D1B3E]">{orden.folio}</span> a{' '}
+              <strong>{transicionActual.siguiente}</strong>. Este paso no se puede deshacer.
+            </div>
+
+            <form onSubmit={handleConfirmarCambioEstado} noValidate className="space-y-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  {transicionActual.etiquetaNota}
+                </label>
+                <textarea
+                  rows={3}
+                  placeholder={transicionActual.placeholder}
+                  value={notaEstado}
+                  onChange={(e) => {
+                    setNotaEstado(e.target.value);
+                    if (errorModal) setErrorModal('');
+                  }}
+                  className="w-full border border-slate-200 rounded-xl p-3 text-xs text-slate-800 focus:outline-none focus:border-[#24529F]"
+                />
+                <div className="flex flex-wrap gap-1.5 mt-2">
+                  {transicionActual.chips.map((chip) => (
+                    <button
+                      type="button"
+                      key={chip}
+                      onClick={() => {
+                        setNotaEstado(chip);
+                        if (errorModal) setErrorModal('');
+                      }}
+                      className="text-[10px] px-2.5 py-1 rounded-full bg-slate-100 hover:bg-blue-50 hover:text-[#24529F] text-slate-600 font-medium transition-colors cursor-pointer"
+                    >
+                      + {chip}
+                    </button>
+                  ))}
+                </div>
+                <p className="text-[11px] text-slate-400 mt-1.5">{transicionActual.ayuda}</p>
+              </div>
+
+              {errorModal && (
+                <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs">
+                  {errorModal}
+                </div>
+              )}
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setModalEstadoAbierto(false)}
+                  className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={enviandoEstado}
+                  className={`px-4 py-2 rounded-xl text-white text-xs font-semibold disabled:opacity-50 cursor-pointer ${
+                    transicionActual.siguiente === 'Entregado'
+                      ? 'bg-emerald-600 hover:bg-emerald-700'
+                      : 'bg-[#0D1B3E] hover:bg-[#12284A]'
+                  }`}
+                >
+                  {enviandoEstado ? 'Guardando...' : `Confirmar ${transicionActual.siguiente}`}
+                </button>
+              </div>
+            </form>
           </div>
-          <div>
-            <p className="text-xs font-bold text-slate-900">{toast.titulo}</p>
-            <p className="text-[10px] text-slate-500 font-mono">{toast.subtitulo}</p>
-          </div>
-          <button
-            onClick={() => setToast(null)}
-            className="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 ml-2 cursor-pointer"
-          >
-            <X className="w-3.5 h-3.5" />
-          </button>
         </div>
       )}
-
-      {/* MODALES */}
-      <VerFotoModal
-        isOpen={modalFotoAbierto}
-        fotos={todasEvidencias}
-        fotoActualIndex={fotoActualIndex}
-        setFotoActualIndex={setFotoActualIndex}
-        onClose={() => setModalFotoAbierto(false)}
-        bloqueada={esBloqueada}
-        folio={orden.folio}
-        equipo={`${disp.marca} ${disp.modelo}`}
-        tecnicoNombre={orden.tecnico?.nombre}
-      />
-
-      <PiezaModal
-        isOpen={modalPiezaAbierto}
-        mode={modoPieza}
-        pieza={piezaSeleccionada}
-        folio={orden.folio}
-        equipo={`${disp.marca} ${disp.modelo}`}
-        estado={orden.estado}
-        onClose={() => setModalPiezaAbierto(false)}
-        onSave={handleGuardarPieza}
-        onDeleteClick={() => {
-          setModalPiezaAbierto(false);
-          setModalEliminarPiezaAbierto(true);
-        }}
-      />
-
-      <EliminarPiezaModal
-        isOpen={modalEliminarPiezaAbierto}
-        pieza={piezaSeleccionada}
-        folio={orden.folio}
-        equipo={`${disp.marca} ${disp.modelo}`}
-        onClose={() => setModalEliminarPiezaAbierto(false)}
-        onConfirm={handleEliminarPieza}
-      />
-
-      <SubirFotoModal
-        isOpen={modalSubirFotoAbierto}
-        folio={orden.folio}
-        equipo={`${disp.marca} ${disp.modelo}`}
-        estado={orden.estado}
-        conteoAntes={orden.evidencias?.antes?.length || 0}
-        conteoDespues={orden.evidencias?.despues?.length || 0}
-        onClose={() => setModalSubirFotoAbierto(false)}
-        onUpload={handleSubirFoto}
-      />
-
-      <NotificarClienteModal
-        isOpen={modalNotificarAbierto}
-        orden={orden}
-        onClose={() => setModalNotificarAbierto(false)}
-        onSend={handleNotificar}
-      />
-
-      <AvanzarEstadoModal
-        isOpen={modalAvanzarAbierto}
-        orden={orden}
-        estadoActual={orden.estado}
-        siguienteEstado={siguienteEstado || ''}
-        onClose={() => setModalAvanzarAbierto(false)}
-        onConfirmAvanzar={handleAvanzarEstado}
-        onAbrirSubirFoto={() => setModalSubirFotoAbierto(true)}
-        onFocusGarantia={() => {
-          if (garantiaRef.current) {
-            garantiaRef.current.scrollIntoView({ behavior: 'smooth' });
-          }
-        }}
-      />
-
-      <EditarEstadoInicialModal
-        isOpen={modalEditarInicialAbierto}
-        orden={orden}
-        onClose={() => setModalEditarInicialAbierto(false)}
-        onSave={handleGuardarEstadoInicial}
-      />
-
-      <NotaServicioModal
-        isOpen={modalNotaServicioAbierto}
-        ordenId={orden.id}
-        onClose={() => setModalNotaServicioAbierto(false)}
-      />
-
-      <CertificadoModal
-        isOpen={modalCertificadoAbierto}
-        ordenId={orden.id}
-        onClose={() => setModalCertificadoAbierto(false)}
-      />
     </div>
   );
 }
