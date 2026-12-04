@@ -1,7 +1,9 @@
 /**
  * @file correo.js
- * @description Envío de correos (recuperación de contraseña P3 y avisos al cliente P10).
- *              Sin SMTP configurado, el correo se imprime en la consola para poder probar en local.
+ * @description Envío de correos (recuperación de contraseña P3 y avisos al cliente P10)
+ *              con plantilla HTML corporativa de InfoFIX y respaldo en texto plano.
+ *              Soporta puente vía Google Apps Script (ideal para Railway), SMTP tradicional
+ *              o impresión en consola en modo desarrollo.
  * @task P3, P10 (Act. 11)
  * @author María Fernanda González Rodríguez
  */
@@ -14,6 +16,9 @@ const transporte = config.smtp.host
       port: config.smtp.puerto,
       secure: config.smtp.puerto === 465,
       auth: config.smtp.usuario ? { user: config.smtp.usuario, pass: config.smtp.password } : undefined,
+      connectionTimeout: 5000,
+      greetingTimeout: 5000,
+      socketTimeout: 10000,
     })
   : null;
 
@@ -173,32 +178,84 @@ function construirHtmlInfoFIX(asunto, texto) {
 }
 
 /**
+ * Envía un correo mediante el puente HTTPS de Google Apps Script (evita bloqueo SMTP en Railway).
+ *
+ * @param {{para: string, asunto: string, texto: string, html: string}} correo
+ * @returns {Promise<boolean>} true si Google Apps Script confirmó el envío.
+ */
+async function enviarPorWebhook({ para, asunto, texto, html }) {
+  const webhookUrl = process.env.MAIL_WEBHOOK_URL;
+  const webhookSecret = process.env.MAIL_WEBHOOK_SECRET || '';
+  const nombreRemitente = config.taller?.nombre || 'InfoFIX';
+
+  const respuesta = await fetch(webhookUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    redirect: 'follow',
+    signal: AbortSignal.timeout(10000),
+    body: JSON.stringify({
+      secret: webhookSecret,
+      para,
+      asunto,
+      texto,
+      html,
+      nombre: nombreRemitente,
+    }),
+  });
+
+  const data = await respuesta.json().catch(() => ({}));
+  if (!respuesta.ok || !data.ok) {
+    throw new Error(data.error || `HTTP ${respuesta.status}`);
+  }
+  return true;
+}
+
+/**
  * Envía un correo con plantilla HTML corporativa de InfoFIX y respaldo en texto plano.
+ * Prioridad: pruebas -> Google Apps Script (MAIL_WEBHOOK_URL) -> SMTP -> consola.
  * Nunca lanza: regresa si se pudo enviar.
  *
  * @param {{para: string, asunto: string, texto: string, html?: string}} correo
  * @returns {Promise<boolean>} true si se envió (o se imprimió en consola en modo desarrollo).
  */
 async function enviarCorreo({ para, asunto, texto, html }) {
-  if (!transporte) {
-    if (config.entorno === 'test') bandejaPruebas.push({ para, asunto, texto });
-    else console.log(`\n--- Correo (modo desarrollo, sin SMTP) ---\nPara: ${para}\nAsunto: ${asunto}\n\n${texto}\n---\n`);
+  if (config.entorno === 'test') {
+    bandejaPruebas.push({ para, asunto, texto });
     return true;
   }
-  try {
-    const contenidoHtml = html || construirHtmlInfoFIX(asunto, texto);
-    await transporte.sendMail({
-      from: config.smtp.remitente,
-      to: para,
-      subject: asunto,
-      text: texto,
-      html: contenidoHtml,
-    });
-    return true;
-  } catch (err) {
-    console.error(`No se pudo enviar el correo a ${para}:`, err.message);
-    return false;
+
+  const contenidoHtml = html || construirHtmlInfoFIX(asunto, texto);
+
+  // 1. Puente HTTPS vía Google Apps Script (producción en Railway)
+  if (process.env.MAIL_WEBHOOK_URL) {
+    try {
+      return await enviarPorWebhook({ para, asunto, texto, html: contenidoHtml });
+    } catch (err) {
+      console.error(`No se pudo enviar el correo vía Apps Script a ${para}:`, err.message);
+      return false;
+    }
   }
+
+  // 2. SMTP tradicional (entorno local o servidor con puertos SMTP abiertos)
+  if (transporte) {
+    try {
+      await transporte.sendMail({
+        from: config.smtp.remitente,
+        to: para,
+        subject: asunto,
+        text: texto,
+        html: contenidoHtml,
+      });
+      return true;
+    } catch (err) {
+      console.error(`No se pudo enviar el correo vía SMTP a ${para}:`, err.message);
+      return false;
+    }
+  }
+
+  // 3. Modo desarrollo sin credenciales
+  console.log(`\n--- Correo (modo desarrollo, sin SMTP ni Webhook) ---\nPara: ${para}\nAsunto: ${asunto}\n\n${texto}\n---\n`);
+  return true;
 }
 
 module.exports = { enviarCorreo, bandejaPruebas, construirHtmlInfoFIX };
